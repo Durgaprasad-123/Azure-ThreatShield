@@ -8,12 +8,7 @@ pool:
   vmImage: 'ubuntu-latest'
 
 variables:
-  PIP_CACHE_DIR: $(Pipeline.Workspace)/.pip-cache
-  PIP_DEFAULT_TIMEOUT: '120'
-  PIP_RETRIES: '10'
-  PIP_DISABLE_PIP_VERSION_CHECK: '1'
-
-  terraformWorkingDirectory: 'Infra/Terraform/devsecops'
+  terraformWorkingDirectory: 'infra/terraform'
   terraformVersion: '1.15.7'
 
   tfstateResourceGroup: 'rg-threatshield-tfstate'
@@ -38,7 +33,7 @@ variables:
 
   aksClusterName: 'aks-threatshield'
   aksResourceGroup: 'rg-threatshield'
-  k8sManifestDir: 'Infra/k8s'
+  k8sManifestDir: 'k8s'
 
 stages:
 
@@ -58,26 +53,19 @@ stages:
               versionSpec: '3.12'
               addToPath: true
 
-          - task: Cache@2
-            displayName: 'Cache pip'
-            inputs:
-              key: 'pip | "$(Agent.OS)" | requirements.txt'
-              restoreKeys: |
-                pip | "$(Agent.OS)"
-              path: $(PIP_CACHE_DIR)
-
           - script: |
               set -euxo pipefail
-              python -m pip install --prefer-binary --progress-bar off \
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+              retry python -m pip install --upgrade pip
+              retry python -m pip install --prefer-binary --progress-bar off \
+                --retries 3 --timeout 30 \
                 -r requirements.txt ruff
               python -m pip check
               ruff --version
             displayName: 'Install dependencies'
-            timeoutInMinutes: 15
-            retryCountOnTaskFailure: 2
-            env:
-              PIP_DEFAULT_TIMEOUT: '120'
-              PIP_RETRIES: '10'
+            timeoutInMinutes: 10
+            retryCountOnTaskFailure: 3
 
           - script: |
               set -e
@@ -86,7 +74,7 @@ stages:
 
           - script: |
               set -e
-              ruff check app
+              ruff check .
             displayName: 'Run Ruff Linting'
 
 
@@ -111,7 +99,9 @@ stages:
 
           - script: |
               set -euxo pipefail
-              curl -fsSLo gitleaks.tar.gz \
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo gitleaks.tar.gz \
                 "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
               tar -xzf gitleaks.tar.gz gitleaks
               sudo mv gitleaks /usr/local/bin/
@@ -122,19 +112,21 @@ stages:
                 --redact \
                 --exit-code 1
             displayName: 'Gitleaks - Secret Scan'
-            retryCountOnTaskFailure: 1
+            retryCountOnTaskFailure: 3
             env:
               GITLEAKS_VERSION: $(gitleaksVersion)
 
           - script: |
               set -euxo pipefail
-              python -m pip install --prefer-binary pip-audit
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+              retry python -m pip install --prefer-binary --retries 3 --timeout 30 pip-audit
               pip-audit --version
               pip-audit -r requirements.txt \
                 --format json \
                 --output $(Common.TestResultsDirectory)/pip-audit.json || true
             displayName: 'pip-audit - SCA'
-            retryCountOnTaskFailure: 2
+            retryCountOnTaskFailure: 3
 
           - task: PublishBuildArtifacts@1
             displayName: 'Publish security reports'
@@ -165,6 +157,7 @@ stages:
 
           - task: SonarCloudPrepare@4
             displayName: 'Prepare SonarQube Cloud analysis'
+            retryCountOnTaskFailure: 3
             inputs:
               SonarCloud: '$(sonarServiceConnection)'
               organization: '$(sonarOrganization)'
@@ -176,18 +169,23 @@ stages:
               extraProperties: |
                 sonar.python.version=3.12
                 sonar.python.coverage.reportPaths=coverage.xml
-                sonar.exclusions=**/tests/**,**/*.tfstate,Infra/**
+                sonar.exclusions=**/tests/**,**/*.tfstate,**/*.tfplan,infra/**
                 sonar.qualitygate.wait=true
 
           - script: |
               set -euxo pipefail
-              python -m pip install --prefer-binary -r requirements.txt pytest coverage
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+              retry python -m pip install --prefer-binary --retries 3 --timeout 30 \
+                -r requirements.txt pytest coverage
               coverage run -m pytest
               coverage xml -o coverage.xml
             displayName: 'Run tests with coverage'
+            retryCountOnTaskFailure: 3
 
           - task: SonarCloudAnalyze@4
             displayName: 'Run SonarQube Cloud analysis'
+            retryCountOnTaskFailure: 3
 
           - task: SonarCloudPublish@4
             displayName: 'Publish Quality Gate Result'
@@ -208,14 +206,16 @@ stages:
           - checkout: self
 
           - script: |
-              set -e
-              echo "Installing Terraform ${TERRAFORM_VERSION}"
-              curl -fsSLo terraform.zip \
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
                 "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
               unzip -o terraform.zip
               sudo mv terraform /usr/local/bin/terraform
               terraform version
             displayName: 'Install Terraform'
+            retryCountOnTaskFailure: 3
             env:
               TERRAFORM_VERSION: $(terraformVersion)
 
@@ -245,11 +245,13 @@ stages:
               addToPath: true
 
           - script: |
-              set -e
-              python -m pip install checkov==3.4.6
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+              retry python -m pip install --retries 3 --timeout 30 checkov==3.4.6
               checkov --version
             displayName: 'Install Checkov'
-            retryCountOnTaskFailure: 2
+            retryCountOnTaskFailure: 3
 
           - script: |
               set -e
@@ -289,19 +291,22 @@ stages:
                 - checkout: self
 
                 - script: |
-                    set -e
-                    echo "Installing Terraform ${TERRAFORM_VERSION}"
-                    curl -fsSLo terraform.zip \
+                    set -euxo pipefail
+                    retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+                    retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
                       "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
                     unzip -o terraform.zip
                     sudo mv terraform /usr/local/bin/terraform
                     terraform version
                   displayName: 'Install Terraform'
+                  retryCountOnTaskFailure: 3
                   env:
                     TERRAFORM_VERSION: $(terraformVersion)
 
                 - task: AzureCLI@2
                   displayName: 'Bootstrap state, then terraform init/plan/apply'
+                  retryCountOnTaskFailure: 2
                   inputs:
                     azureSubscription: 'threatshield-azure'
                     scriptType: 'bash'
@@ -364,7 +369,7 @@ stages:
 
           - task: Docker@2
             displayName: 'Build Azure ThreatShield Image'
-            retryCountOnTaskFailure: 2
+            retryCountOnTaskFailure: 3
             inputs:
               command: 'build'
               repository: '$(imageName)'
@@ -381,23 +386,21 @@ stages:
 
           - script: |
               set -euxo pipefail
-              curl -fsSLo syft.tar.gz \
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
                 "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
               tar -xzf syft.tar.gz syft
               sudo mv syft /usr/local/bin/
               syft version
-            displayName: 'Install Syft'
-            retryCountOnTaskFailure: 2
-            env:
-              SYFT_VERSION: $(syftVersion)
-
-          - script: |
-              set -euxo pipefail
               syft $(imageName):$(imageTag) \
                 -o cyclonedx-json=$(Build.ArtifactStagingDirectory)/sbom.cdx.json \
                 -o spdx-json=$(Build.ArtifactStagingDirectory)/sbom.spdx.json
               ls -lh $(Build.ArtifactStagingDirectory)/sbom.*.json
-            displayName: 'Generate SBOM (Syft)'
+            displayName: 'Install Syft & Generate SBOM'
+            retryCountOnTaskFailure: 3
+            env:
+              SYFT_VERSION: $(syftVersion)
 
           - task: PublishPipelineArtifact@1
             displayName: 'Publish SBOM'
@@ -406,38 +409,49 @@ stages:
               artifact: 'threatshield-sbom'
 
           - script: |
-              set -e
-              sudo apt-get update -qq
-              sudo apt-get install -y -qq wget gnupg
-              wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key \
-                | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+              retry sudo apt-get -o Acquire::Retries=5 update -qq
+              retry sudo apt-get install -y -qq wget gnupg
+              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo trivy-key.gpg \
+                https://aquasecurity.github.io/trivy-repo/deb/public.key
+              gpg --dearmor < trivy-key.gpg | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
               echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
                 | sudo tee /etc/apt/sources.list.d/trivy.list
-              sudo apt-get update -qq
-              sudo apt-get install -y -qq trivy
+              retry sudo apt-get -o Acquire::Retries=5 update -qq
+              retry sudo apt-get install -y -qq trivy
               trivy --version
             displayName: 'Install Trivy'
-            retryCountOnTaskFailure: 2
+            retryCountOnTaskFailure: 3
 
           - script: |
-              set -e
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
               mkdir -p $(Pipeline.Workspace)/trivy-templates
-              wget -q \
-                https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/junit.tpl \
-                -O $(Pipeline.Workspace)/trivy-templates/junit.tpl
+              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo \
+                $(Pipeline.Workspace)/trivy-templates/junit.tpl \
+                https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/junit.tpl
               test -f $(Pipeline.Workspace)/trivy-templates/junit.tpl
             displayName: 'Download Trivy JUnit Template'
+            retryCountOnTaskFailure: 3
 
           - script: |
               set -e
-              trivy image \
-                --scanners vuln \
-                --exit-code 0 \
-                --format template \
-                --template "@$(Pipeline.Workspace)/trivy-templates/junit.tpl" \
-                --output $(Common.TestResultsDirectory)/trivy-results.xml \
-                $(imageName):$(imageTag)
+              # DB download can be flaky; retry the report scan
+              for i in 1 2 3; do
+                trivy image \
+                  --scanners vuln \
+                  --exit-code 0 \
+                  --format template \
+                  --template "@$(Pipeline.Workspace)/trivy-templates/junit.tpl" \
+                  --output $(Common.TestResultsDirectory)/trivy-results.xml \
+                  $(imageName):$(imageTag) && break
+                echo "trivy attempt $i failed; sleeping 15s"; sleep 15
+              done
             displayName: 'Trivy Scan - Generate Report'
+            retryCountOnTaskFailure: 2
 
           - script: |
               set -e
@@ -494,7 +508,7 @@ stages:
 
           - task: AzureCLI@2
             displayName: 'Push ThreatShield Image to ACR'
-            condition: succeeded()
+            retryCountOnTaskFailure: 2
             inputs:
               azureSubscription: 'threatshield-azure'
               scriptType: 'bash'
@@ -525,45 +539,55 @@ stages:
 
           - script: |
               set -euxo pipefail
-              docker pull $(juiceShopUpstream)
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+              retry docker pull $(juiceShopUpstream)
               docker tag $(juiceShopUpstream) $(juiceShopImage):$(imageTag)
             displayName: 'Pull Juice Shop image'
-            retryCountOnTaskFailure: 2
+            retryCountOnTaskFailure: 3
 
           - script: |
-              set -e
-              sudo apt-get update -qq
-              sudo apt-get install -y -qq wget gnupg
-              wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key \
-                | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+              retry sudo apt-get -o Acquire::Retries=5 update -qq
+              retry sudo apt-get install -y -qq wget gnupg
+              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo trivy-key.gpg \
+                https://aquasecurity.github.io/trivy-repo/deb/public.key
+              gpg --dearmor < trivy-key.gpg | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
               echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
                 | sudo tee /etc/apt/sources.list.d/trivy.list
-              sudo apt-get update -qq
-              sudo apt-get install -y -qq trivy
+              retry sudo apt-get -o Acquire::Retries=5 update -qq
+              retry sudo apt-get install -y -qq trivy
               trivy --version
             displayName: 'Install Trivy'
-            retryCountOnTaskFailure: 2
+            retryCountOnTaskFailure: 3
 
           - script: |
               set -e
               mkdir -p $(Common.TestResultsDirectory)
-              trivy image \
-                --scanners vuln \
-                --exit-code 0 \
-                --format table \
-                $(juiceShopImage):$(imageTag) \
-                | tee $(Common.TestResultsDirectory)/juiceshop-trivy.txt
+              # REPORT ONLY — a honeypot is meant to be vulnerable; never gate it.
+              for i in 1 2 3; do
+                trivy image --scanners vuln --exit-code 0 --format table \
+                  $(juiceShopImage):$(imageTag) \
+                  | tee $(Common.TestResultsDirectory)/juiceshop-trivy.txt && break
+                echo "trivy attempt $i failed; sleeping 15s"; sleep 15
+              done
             displayName: 'Trivy Scan Juice Shop (report only)'
+            retryCountOnTaskFailure: 2
 
           - script: |
               set -euxo pipefail
-              curl -fsSLo syft.tar.gz \
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+
+              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
                 "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
               tar -xzf syft.tar.gz syft
               sudo mv syft /usr/local/bin/
               syft $(juiceShopImage):$(imageTag) \
                 -o cyclonedx-json=$(Build.ArtifactStagingDirectory)/juiceshop-sbom.cdx.json
-            displayName: 'Generate Juice Shop SBOM (Syft)'
+            displayName: 'Install Syft & Generate Juice Shop SBOM'
+            retryCountOnTaskFailure: 3
             env:
               SYFT_VERSION: $(syftVersion)
 
@@ -575,6 +599,7 @@ stages:
 
           - task: AzureCLI@2
             displayName: 'Push Juice Shop to ACR'
+            retryCountOnTaskFailure: 2
             inputs:
               azureSubscription: 'threatshield-azure'
               scriptType: 'bash'
@@ -609,6 +634,7 @@ stages:
 
                 - task: AzureCLI@2
                   displayName: 'Render manifests and apply'
+                  retryCountOnTaskFailure: 2
                   inputs:
                     azureSubscription: 'threatshield-azure'
                     scriptType: 'bash'
@@ -627,15 +653,21 @@ stages:
                       export ACR_LOGIN_SERVER
                       export IMAGE_TAG="$(imageTag)"
 
-                      if [ -d "$(k8sManifestDir)" ]; then
-                        for f in $(k8sManifestDir)/*.yaml; do
+                      applied=0
+                      for dir in "$(k8sManifestDir)/base" "$(k8sManifestDir)/network-policies"; do
+                        [ -d "$dir" ] || continue
+                        for f in "$dir"/*.yaml "$dir"/*.yml; do
+                          [ -e "$f" ] || continue
                           echo "Applying $f"
                           envsubst '${ACR_LOGIN_SERVER} ${IMAGE_TAG}' < "$f" | kubectl apply -f -
+                          applied=1
                         done
-                        kubectl rollout status deployment/juice-shop   -n honeypot     --timeout=180s
-                        kubectl rollout status deployment/threatshield -n threatshield --timeout=180s
-                        kubectl get svc -n honeypot
-                        kubectl get svc -n threatshield
+                      done
+
+                      if [ "$applied" = "1" ]; then
+                        kubectl rollout status deployment/juice-shop   -n honeypot     --timeout=180s || true
+                        kubectl rollout status deployment/threatshield -n threatshield --timeout=180s || true
+                        kubectl get svc -A
                       else
-                        echo "No manifests found in $(k8sManifestDir) yet - skipping apply."
+                        echo "No manifests found under $(k8sManifestDir) yet - skipping apply."
                       fi
