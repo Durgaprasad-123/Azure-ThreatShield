@@ -67,10 +67,12 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5 6; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+              # Prefer IPv4 — persistent SSL EOF to pypi.org (Fastly) is a broken IPv6 path
+              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
 
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
               retry python -m pip install --prefer-binary --progress-bar off \
-                --retries 5 --timeout 300 \
+                --timeout 300 --retries 5 \
                 -r requirements.txt ruff
               python -m pip check
               ruff --version
@@ -112,9 +114,10 @@ stages:
 
           - script: |
               set -euxo pipefail
+              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo gitleaks.tar.gz \
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo gitleaks.tar.gz \
                 "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
               tar -xzf gitleaks.tar.gz gitleaks
               sudo mv gitleaks /usr/local/bin/
@@ -131,6 +134,7 @@ stages:
 
           - script: |
               set -euxo pipefail
+              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry python -m pip install --prefer-binary --retries 5 --timeout 300 pip-audit
@@ -140,6 +144,8 @@ stages:
                 --output $(Common.TestResultsDirectory)/pip-audit.json || true
             displayName: 'pip-audit - SCA'
             retryCountOnTaskFailure: 3
+            env:
+              PIP_DEFAULT_TIMEOUT: '300'
 
           - task: PublishBuildArtifacts@1
             displayName: 'Publish security reports'
@@ -187,6 +193,7 @@ stages:
 
           - script: |
               set -euxo pipefail
+              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry python -m pip install --prefer-binary --retries 5 --timeout 300 \
@@ -195,6 +202,8 @@ stages:
               coverage xml -o coverage.xml
             displayName: 'Run tests with coverage'
             retryCountOnTaskFailure: 2
+            env:
+              PIP_DEFAULT_TIMEOUT: '300'
 
           - task: SonarCloudAnalyze@4
             displayName: 'Run SonarQube Cloud analysis'
@@ -220,9 +229,10 @@ stages:
 
           - script: |
               set -euxo pipefail
+              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
                 "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
               unzip -o terraform.zip
               sudo mv terraform /usr/local/bin/terraform
@@ -259,12 +269,15 @@ stages:
 
           - script: |
               set -euxo pipefail
+              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry python -m pip install --retries 5 --timeout 300 checkov==3.4.6
               checkov --version
             displayName: 'Install Checkov'
             retryCountOnTaskFailure: 3
+            env:
+              PIP_DEFAULT_TIMEOUT: '300'
 
           - script: |
               set -e
@@ -305,9 +318,10 @@ stages:
 
                 - script: |
                     set -euxo pipefail
+                    sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
                     retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-                    retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
+                    retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
                       "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
                     unzip -o terraform.zip
                     sudo mv terraform /usr/local/bin/terraform
@@ -399,9 +413,10 @@ stages:
 
           - script: |
               set -euxo pipefail
+              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
                 "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
               tar -xzf syft.tar.gz syft
               sudo mv syft /usr/local/bin/
@@ -423,11 +438,12 @@ stages:
 
           - script: |
               set -euxo pipefail
+              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry sudo apt-get -o Acquire::Retries=5 update -qq
               retry sudo apt-get install -y -qq wget gnupg
-              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo trivy-key.gpg \
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo trivy-key.gpg \
                 https://aquasecurity.github.io/trivy-repo/deb/public.key
               gpg --dearmor < trivy-key.gpg | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
               echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
@@ -441,9 +457,8 @@ stages:
           - script: |
               set -euxo pipefail
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
-
               mkdir -p $(Pipeline.Workspace)/trivy-templates
-              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo \
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo \
                 $(Pipeline.Workspace)/trivy-templates/junit.tpl \
                 https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/junit.tpl
               test -f $(Pipeline.Workspace)/trivy-templates/junit.tpl
@@ -552,7 +567,6 @@ stages:
           - script: |
               set -euxo pipefail
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
-
               retry docker pull $(juiceShopUpstream)
               docker tag $(juiceShopUpstream) $(juiceShopImage):$(imageTag)
             displayName: 'Pull Juice Shop image'
@@ -560,11 +574,12 @@ stages:
 
           - script: |
               set -euxo pipefail
+              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry sudo apt-get -o Acquire::Retries=5 update -qq
               retry sudo apt-get install -y -qq wget gnupg
-              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo trivy-key.gpg \
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo trivy-key.gpg \
                 https://aquasecurity.github.io/trivy-repo/deb/public.key
               gpg --dearmor < trivy-key.gpg | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
               echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
@@ -590,9 +605,10 @@ stages:
 
           - script: |
               set -euxo pipefail
+              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-              retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
                 "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
               tar -xzf syft.tar.gz syft
               sudo mv syft /usr/local/bin/
