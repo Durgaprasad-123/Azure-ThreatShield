@@ -65,18 +65,25 @@ stages:
                 pip | "$(Agent.OS)"
               path: $(PIP_CACHE_DIR)
 
-          # Resilient install: task-level retry handles transient PyPI/TLS
-          # drops, and the generous timeout/retry env values give pip room.
-          # (Dropped the pip self-upgrade — the agent already ships pip, and
-          # that line was the first thing to fail on a flaky connection.)
+          # Disable IPv6 at the kernel level: the persistent SSL EOF to
+          # pypi.org (Fastly) is a broken IPv6 path. The soft gai.conf
+          # precedence hint did not stick, so force IPv4. --retries 0 lets
+          # the shell retry() loop get fast fresh pip processes instead of
+          # pip burning minutes on its own internal retries.
           - script: |
               set -euxo pipefail
-              python -m pip install --prefer-binary --progress-bar off \
+              sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+              sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
+
+              retry() { for i in 1 2 3 4 5 6; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+              retry python -m pip install --prefer-binary --progress-bar off \
+                --timeout 60 --retries 0 \
                 -r requirements.txt ruff
               python -m pip check
               ruff --version
             displayName: 'Install dependencies'
-            timeoutInMinutes: 20
+            timeoutInMinutes: 15
             retryCountOnTaskFailure: 2
             env:
               PIP_DEFAULT_TIMEOUT: '300'
@@ -113,7 +120,8 @@ stages:
 
           - script: |
               set -euxo pipefail
-              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
+              sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+              sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo gitleaks.tar.gz \
@@ -133,10 +141,11 @@ stages:
 
           - script: |
               set -euxo pipefail
-              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
+              sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+              sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-              retry python -m pip install --prefer-binary --retries 5 --timeout 300 pip-audit
+              retry python -m pip install --prefer-binary --timeout 60 --retries 0 pip-audit
               pip-audit --version
               pip-audit -r requirements.txt \
                 --format json \
@@ -192,10 +201,11 @@ stages:
 
           - script: |
               set -euxo pipefail
-              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
+              sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+              sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-              retry python -m pip install --prefer-binary --retries 5 --timeout 300 \
+              retry python -m pip install --prefer-binary --timeout 60 --retries 0 \
                 -r requirements.txt pytest coverage
               coverage run -m pytest
               coverage xml -o coverage.xml
@@ -228,7 +238,8 @@ stages:
 
           - script: |
               set -euxo pipefail
-              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
+              sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+              sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
@@ -268,10 +279,11 @@ stages:
 
           - script: |
               set -euxo pipefail
-              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
+              sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+              sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-              retry python -m pip install --retries 5 --timeout 300 checkov==3.4.6
+              retry python -m pip install --timeout 60 --retries 0 checkov==3.4.6
               checkov --version
             displayName: 'Install Checkov'
             retryCountOnTaskFailure: 3
@@ -317,7 +329,8 @@ stages:
 
                 - script: |
                     set -euxo pipefail
-                    sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
+                    sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+                    sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
                     retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
                     retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
@@ -412,7 +425,8 @@ stages:
 
           - script: |
               set -euxo pipefail
-              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
+              sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+              sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
@@ -437,7 +451,8 @@ stages:
 
           - script: |
               set -euxo pipefail
-              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
+              sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+              sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry sudo apt-get -o Acquire::Retries=5 update -qq
@@ -455,6 +470,8 @@ stages:
 
           - script: |
               set -euxo pipefail
+              sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+              sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
               mkdir -p $(Pipeline.Workspace)/trivy-templates
               retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo \
@@ -573,7 +590,8 @@ stages:
 
           - script: |
               set -euxo pipefail
-              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
+              sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+              sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry sudo apt-get -o Acquire::Retries=5 update -qq
@@ -604,7 +622,8 @@ stages:
 
           - script: |
               set -euxo pipefail
-              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
+              sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+              sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
               retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
