@@ -4,589 +4,443 @@ trigger:
       - main
       - feature/integrate-threatshield
 
-
 pool:
   vmImage: 'ubuntu-latest'
 
-
 variables:
-
   PIP_CACHE_DIR: $(Pipeline.Workspace)/.pip-cache
   PIP_DEFAULT_TIMEOUT: '120'
   PIP_RETRIES: '10'
   PIP_DISABLE_PIP_VERSION_CHECK: '1'
 
-  terraformWorkingDirectory: 'infra/terraform'
+  terraformWorkingDirectory: 'Infra/Terraform/devsecops'
   terraformVersion: '1.15.7'
 
-  azureServiceConnection: 'threatshield-azure'
-  acrName: 'acrthreatshieldprasad26'
+  tfstateResourceGroup: 'rg-threatshield-tfstate'
+  tfstateStorageAccount: 'stthreatshieldtfstate26'
+  tfstateContainer: 'tfstate'
+  tfstateKey: 'threatshield.tfstate'
+  stateLocation: 'centralindia'
 
   imageName: 'azure-threatshield'
   imageTag: '$(Build.BuildId)'
 
+  gitleaksVersion: '8.30.1'
+  syftVersion: '1.45.1'
+
+  sonarServiceConnection: 'SonarQube-Cloud'
+  sonarOrganization: 'azure-threat-shield'
+  sonarProjectKey: 'azure-threat-shield_azure-threatshield'
+  sonarProjectName: 'azure-threatshield'
+
+  juiceShopUpstream: 'bkimminich/juice-shop:latest'
+  juiceShopImage: 'juice-shop'
+
+  aksClusterName: 'aks-threatshield'
+  aksResourceGroup: 'rg-threatshield'
+  k8sManifestDir: 'Infra/k8s'
 
 stages:
 
   - stage: Validation
     displayName: 'Code Validation'
-
     jobs:
-
       - job: PythonValidation
         displayName: 'Validate Python Application'
-
         timeoutInMinutes: 20
-
-        variables:
-          OPENSSL_CONF: $(Pipeline.Workspace)/no-pq.cnf
-
         steps:
-
           - checkout: self
             clean: true
 
-
-          # Restore pre-OpenSSL-3.5 TLS behaviour: omit the X25519MLKEM768
-          # hybrid key share so the ClientHello stays under one packet and
-          # middleboxes stop dropping the handshake (UNEXPECTED_EOF).
-          - script: |
-              set -euo pipefail
-
-              cat > "$(Pipeline.Workspace)/no-pq.cnf" <<'EOF'
-              openssl_conf = openssl_init
-
-              [openssl_init]
-              ssl_conf = ssl_sect
-
-              [ssl_sect]
-              system_default = system_default_sect
-
-              [system_default_sect]
-              Groups = X25519:secp256r1:x448:secp521r1:secp384r1
-              EOF
-
-            displayName: 'Disable post-quantum TLS (fix ClientHello EOF)'
-
-
           - task: UsePythonVersion@0
-            displayName: 'Set up Python 3.12'
-
+            displayName: 'Set up Python'
             inputs:
               versionSpec: '3.12'
               addToPath: true
 
-
           - task: Cache@2
-            displayName: 'Cache pip packages'
-
+            displayName: 'Cache pip'
             inputs:
               key: 'pip | "$(Agent.OS)" | requirements.txt'
-
               restoreKeys: |
                 pip | "$(Agent.OS)"
-
               path: $(PIP_CACHE_DIR)
 
-
           - script: |
-              set -euo pipefail
-
-              python -m pip --version
-
-              python -m pip install \
-                --prefer-binary \
-                --progress-bar off \
-                -r requirements.txt \
-                ruff
-
+              set -euxo pipefail
+              python -m pip install --prefer-binary --progress-bar off \
+                -r requirements.txt ruff
               python -m pip check
-
               ruff --version
-
             displayName: 'Install dependencies'
-
             timeoutInMinutes: 15
-
             retryCountOnTaskFailure: 2
-
             env:
               PIP_DEFAULT_TIMEOUT: '120'
               PIP_RETRIES: '10'
 
-
           - script: |
-              set -euo pipefail
-
+              set -e
               python -m pytest
-
             displayName: 'Run Unit Tests'
 
-
           - script: |
-              set -euo pipefail
-
+              set -e
               ruff check app
-
             displayName: 'Run Ruff Linting'
 
 
-
-  - stage: Terraform
-    displayName: 'Terraform Validation'
-
+  - stage: SecurityScan
+    displayName: 'Secrets & SCA'
     dependsOn: Validation
-
     condition: succeeded()
-
     jobs:
-
-      - job: TerraformValidation
-        displayName: 'Validate Terraform Configuration'
-
-        variables:
-          OPENSSL_CONF: $(Pipeline.Workspace)/no-pq.cnf
-
+      - job: SecretsAndSca
+        displayName: 'Gitleaks & pip-audit'
+        timeoutInMinutes: 20
         steps:
-
           - checkout: self
-
-
-          - script: |
-              set -euo pipefail
-
-              cat > "$(Pipeline.Workspace)/no-pq.cnf" <<'EOF'
-              openssl_conf = openssl_init
-
-              [openssl_init]
-              ssl_conf = ssl_sect
-
-              [ssl_sect]
-              system_default = system_default_sect
-
-              [system_default_sect]
-              Groups = X25519:secp256r1:x448:secp521r1:secp384r1
-              EOF
-
-            displayName: 'Disable post-quantum TLS (fix ClientHello EOF)'
-
-
-          - script: |
-              set -euo pipefail
-
-              echo "Installing Terraform $(terraformVersion)"
-
-              curl -fsSLo terraform.zip \
-                "https://releases.hashicorp.com/terraform/$(terraformVersion)/terraform_$(terraformVersion)_linux_amd64.zip"
-
-              unzip -o terraform.zip
-
-              sudo mv terraform /usr/local/bin/terraform
-
-              terraform version
-
-            displayName: 'Install Terraform'
-
-
-          - script: |
-              set -euo pipefail
-
-              terraform fmt \
-                -check \
-                -recursive \
-                -diff
-
-              terraform init \
-                -backend=false \
-                -input=false
-
-              terraform validate
-
-            displayName: 'Terraform fmt, init and validate'
-
-            workingDirectory: $(terraformWorkingDirectory)
-
-
-
-
-  - stage: IacSecurity
-    displayName: 'Terraform Security Scan'
-
-    dependsOn: Terraform
-
-    condition: succeeded()
-
-    jobs:
-
-      - job: Checkov
-        displayName: 'Run Checkov'
-
-        variables:
-          OPENSSL_CONF: $(Pipeline.Workspace)/no-pq.cnf
-
-        steps:
-
-          - checkout: self
-
-
-          - script: |
-              set -euo pipefail
-
-              cat > "$(Pipeline.Workspace)/no-pq.cnf" <<'EOF'
-              openssl_conf = openssl_init
-
-              [openssl_init]
-              ssl_conf = ssl_sect
-
-              [ssl_sect]
-              system_default = system_default_sect
-
-              [system_default_sect]
-              Groups = X25519:secp256r1:x448:secp521r1:secp384r1
-              EOF
-
-            displayName: 'Disable post-quantum TLS (fix ClientHello EOF)'
-
+            clean: true
+            fetchDepth: 0
 
           - task: UsePythonVersion@0
-            displayName: 'Set up Python 3.12'
-
+            displayName: 'Set up Python'
             inputs:
               versionSpec: '3.12'
               addToPath: true
 
+          - script: |
+              set -euxo pipefail
+              curl -fsSLo gitleaks.tar.gz \
+                "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+              tar -xzf gitleaks.tar.gz gitleaks
+              sudo mv gitleaks /usr/local/bin/
+              gitleaks version
+              gitleaks git . \
+                --report-format sarif \
+                --report-path $(Common.TestResultsDirectory)/gitleaks.sarif \
+                --redact \
+                --exit-code 1
+            displayName: 'Gitleaks - Secret Scan'
+            retryCountOnTaskFailure: 1
+            env:
+              GITLEAKS_VERSION: $(gitleaksVersion)
 
           - script: |
-              set -euo pipefail
-
-              python -m pip install checkov==3.4.6
-
-              checkov --version
-
-            displayName: 'Install Checkov'
-
+              set -euxo pipefail
+              python -m pip install --prefer-binary pip-audit
+              pip-audit --version
+              pip-audit -r requirements.txt \
+                --format json \
+                --output $(Common.TestResultsDirectory)/pip-audit.json || true
+            displayName: 'pip-audit - SCA'
             retryCountOnTaskFailure: 2
 
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish security reports'
+            condition: succeededOrFailed()
+            inputs:
+              PathtoPublish: '$(Common.TestResultsDirectory)'
+              ArtifactName: 'security-scan-reports'
+
+
+  - stage: SonarCloud
+    displayName: 'SAST - SonarQube Cloud'
+    dependsOn: Validation
+    condition: succeeded()
+    jobs:
+      - job: SonarScan
+        displayName: 'SonarQube Cloud Analysis'
+        timeoutInMinutes: 20
+        steps:
+          - checkout: self
+            clean: true
+            fetchDepth: 0
+
+          - task: UsePythonVersion@0
+            displayName: 'Set up Python'
+            inputs:
+              versionSpec: '3.12'
+              addToPath: true
+
+          - task: SonarCloudPrepare@4
+            displayName: 'Prepare SonarQube Cloud analysis'
+            inputs:
+              SonarCloud: '$(sonarServiceConnection)'
+              organization: '$(sonarOrganization)'
+              scannerMode: 'cli'
+              configMode: 'manual'
+              cliProjectKey: '$(sonarProjectKey)'
+              cliProjectName: '$(sonarProjectName)'
+              cliSources: '.'
+              extraProperties: |
+                sonar.python.version=3.12
+                sonar.python.coverage.reportPaths=coverage.xml
+                sonar.exclusions=**/tests/**,**/*.tfstate,Infra/**
+                sonar.qualitygate.wait=true
 
           - script: |
-              set -euo pipefail
+              set -euxo pipefail
+              python -m pip install --prefer-binary -r requirements.txt pytest coverage
+              coverage run -m pytest
+              coverage xml -o coverage.xml
+            displayName: 'Run tests with coverage'
 
-              mkdir -p "$(Common.TestResultsDirectory)"
+          - task: SonarCloudAnalyze@4
+            displayName: 'Run SonarQube Cloud analysis'
 
-              # Human-readable output in the build log
+          - task: SonarCloudPublish@4
+            displayName: 'Publish Quality Gate Result'
+            inputs:
+              pollingTimeoutSec: '300'
+
+
+  - stage: Terraform
+    displayName: 'Terraform Validation'
+    dependsOn:
+      - SecurityScan
+      - SonarCloud
+    condition: succeeded()
+    jobs:
+      - job: CheckFormat
+        displayName: 'Check Terraform Formatting and Configuration'
+        steps:
+          - checkout: self
+
+          - script: |
+              set -e
+              echo "Installing Terraform ${TERRAFORM_VERSION}"
+              curl -fsSLo terraform.zip \
+                "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+              unzip -o terraform.zip
+              sudo mv terraform /usr/local/bin/terraform
+              terraform version
+            displayName: 'Install Terraform'
+            env:
+              TERRAFORM_VERSION: $(terraformVersion)
+
+          - script: |
+              set -e
+              terraform fmt -check -recursive -diff
+              terraform init -backend=false -input=false
+              terraform validate
+            displayName: 'Terraform fmt, init, validate'
+            workingDirectory: $(terraformWorkingDirectory)
+
+
+  - stage: IacSecurity
+    displayName: 'Scan Terraform for Security Misconfigurations'
+    dependsOn: Terraform
+    condition: succeeded()
+    jobs:
+      - job: Checkov
+        displayName: 'Scan Terraform with Checkov'
+        steps:
+          - checkout: self
+
+          - task: UsePythonVersion@0
+            displayName: 'Set up Python'
+            inputs:
+              versionSpec: '3.12'
+              addToPath: true
+
+          - script: |
+              set -e
+              python -m pip install checkov==3.4.6
+              checkov --version
+            displayName: 'Install Checkov'
+            retryCountOnTaskFailure: 2
+
+          - script: |
+              set -e
               checkov \
                 --directory $(terraformWorkingDirectory) \
                 --framework terraform \
                 --output cli \
-                --compact \
-                --soft-fail
-
-              # JUnit XML written to an explicit FILE (not a directory)
-              checkov \
-                --directory $(terraformWorkingDirectory) \
-                --framework terraform \
                 --output junitxml \
-                --soft-fail \
-                > "$(Common.TestResultsDirectory)/checkov-results.xml"
-
+                --output-file-path console,$(Common.TestResultsDirectory) \
+                --soft-fail
             displayName: 'Run Checkov Scan'
-
 
           - task: PublishTestResults@2
             displayName: 'Publish Checkov Results'
-
             condition: succeededOrFailed()
-
             inputs:
               testResultsFormat: 'JUnit'
-
-              testResultsFiles: |
-                $(Common.TestResultsDirectory)/checkov-results.xml.xml
-
-              testRunTitle: 'Checkov IaC Security Scan'
-
+              testResultsFiles: '$(Common.TestResultsDirectory)/results_junitxml.xml'
+              testRunTitle: 'Checkov IaC Scan'
               failTaskOnFailedTests: false
 
 
-
-
-
   - stage: TerraformApply
-    displayName: 'Provision Azure Infrastructure'
-
+    displayName: 'Provision Infrastructure'
     dependsOn: IacSecurity
-
-    condition: |
-      and(
-        succeeded(),
-        eq(
-          variables['Build.SourceBranch'],
-          'refs/heads/feature/integrate-threatshield'
-        )
-      )
-
+    condition: >-
+      and(succeeded(),
+          eq(variables['Build.SourceBranch'], 'refs/heads/main'))
     jobs:
-
-      - deployment: ApplyInfrastructure
+      - deployment: ApplyInfra
         displayName: 'Terraform Apply'
-
-        environment: 'threatshield-dev'
-
-        variables:
-          OPENSSL_CONF: $(Pipeline.Workspace)/no-pq.cnf
-
+        environment: 'threatshield-prod'
         strategy:
-
           runOnce:
-
             deploy:
-
               steps:
-
                 - checkout: self
 
-
                 - script: |
-                    set -euo pipefail
-
-                    cat > "$(Pipeline.Workspace)/no-pq.cnf" <<'EOF'
-                    openssl_conf = openssl_init
-
-                    [openssl_init]
-                    ssl_conf = ssl_sect
-
-                    [ssl_sect]
-                    system_default = system_default_sect
-
-                    [system_default_sect]
-                    Groups = X25519:secp256r1:x448:secp521r1:secp384r1
-                    EOF
-
-                  displayName: 'Disable post-quantum TLS (fix ClientHello EOF)'
-
-
-                - script: |
-                    set -euo pipefail
-
-                    echo "Installing Terraform $(terraformVersion)"
-
+                    set -e
+                    echo "Installing Terraform ${TERRAFORM_VERSION}"
                     curl -fsSLo terraform.zip \
-                      "https://releases.hashicorp.com/terraform/$(terraformVersion)/terraform_$(terraformVersion)_linux_amd64.zip"
-
+                      "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
                     unzip -o terraform.zip
-
                     sudo mv terraform /usr/local/bin/terraform
-
                     terraform version
-
                   displayName: 'Install Terraform'
-
+                  env:
+                    TERRAFORM_VERSION: $(terraformVersion)
 
                 - task: AzureCLI@2
-                  displayName: 'Terraform Plan and Apply'
-
+                  displayName: 'Bootstrap state, then terraform init/plan/apply'
                   inputs:
-
-                    azureSubscription: '$(azureServiceConnection)'
-
+                    azureSubscription: 'threatshield-azure'
                     scriptType: 'bash'
-
                     scriptLocation: 'inlineScript'
-
                     workingDirectory: $(terraformWorkingDirectory)
-
                     inlineScript: |
-
                       set -euo pipefail
-
-                      echo "Azure authentication successful"
-
-                      az account show \
-                        --query "{Subscription:name,Tenant:tenantId}" \
-                        --output table
-
-                      # Pass the subscription ID into Terraform
-                      export ARM_SUBSCRIPTION_ID=$(az account show --query id --output tsv)
+                      export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
                       export TF_VAR_subscription_id="$ARM_SUBSCRIPTION_ID"
 
+                      az group create \
+                        --name "$(tfstateResourceGroup)" \
+                        --location "$(stateLocation)" \
+                        --output none
 
-                      echo "Initializing Terraform"
+                      if ! az storage account show \
+                            --name "$(tfstateStorageAccount)" \
+                            --resource-group "$(tfstateResourceGroup)" \
+                            --output none 2>/dev/null; then
+                        echo "Creating state storage account..."
+                        az storage account create \
+                          --name "$(tfstateStorageAccount)" \
+                          --resource-group "$(tfstateResourceGroup)" \
+                          --location "$(stateLocation)" \
+                          --sku Standard_LRS \
+                          --encryption-services blob \
+                          --output none
+                      fi
 
-                      terraform init \
-                        -input=false
+                      export ARM_ACCESS_KEY=$(az storage account keys list \
+                        --resource-group "$(tfstateResourceGroup)" \
+                        --account-name "$(tfstateStorageAccount)" \
+                        --query '[0].value' -o tsv)
 
+                      az storage container create \
+                        --name "$(tfstateContainer)" \
+                        --account-name "$(tfstateStorageAccount)" \
+                        --account-key "$ARM_ACCESS_KEY" \
+                        --output none
 
-                      echo "Creating Terraform plan"
+                      terraform init -input=false \
+                        -backend-config="resource_group_name=$(tfstateResourceGroup)" \
+                        -backend-config="storage_account_name=$(tfstateStorageAccount)" \
+                        -backend-config="container_name=$(tfstateContainer)" \
+                        -backend-config="key=$(tfstateKey)"
 
-                      terraform plan \
-                        -input=false \
-                        -out=tfplan
-
-
-                      echo "Applying Terraform plan"
-
-                      terraform apply \
-                        -input=false \
-                        -auto-approve \
-                        tfplan
-
-
-                      echo "Terraform deployment completed"
-
+                      terraform plan  -input=false -out=tfplan
+                      terraform apply -input=false -auto-approve tfplan
 
 
   - stage: DockerBuild
-    displayName: 'Docker Build and Container Security'
-
-    dependsOn: IacSecurity
-
+    displayName: 'Docker Build, SBOM and Container Scan'
+    dependsOn: TerraformApply
     condition: succeeded()
-
     jobs:
-
       - job: BuildImage
-        displayName: 'Build and Scan ThreatShield Image'
-
-        variables:
-          OPENSSL_CONF: $(Pipeline.Workspace)/no-pq.cnf
-
+        displayName: 'Build and Scan FastAPI Container'
         steps:
-
           - checkout: self
-
-
-          - script: |
-              set -euo pipefail
-
-              cat > "$(Pipeline.Workspace)/no-pq.cnf" <<'EOF'
-              openssl_conf = openssl_init
-
-              [openssl_init]
-              ssl_conf = ssl_sect
-
-              [ssl_sect]
-              system_default = system_default_sect
-
-              [system_default_sect]
-              Groups = X25519:secp256r1:x448:secp521r1:secp384r1
-              EOF
-
-            displayName: 'Disable post-quantum TLS (fix ClientHello EOF)'
-
 
           - task: Docker@2
             displayName: 'Build Azure ThreatShield Image'
-
             retryCountOnTaskFailure: 2
-
             inputs:
-
               command: 'build'
-
               repository: '$(imageName)'
-
               Dockerfile: '$(Build.SourcesDirectory)/Dockerfile'
-
               buildContext: '$(Build.SourcesDirectory)'
-
               tags: |
                 $(imageTag)
 
-
           - script: |
-              set -euo pipefail
-
+              set -e
               docker images $(imageName)
-
-              docker image inspect \
-                $(imageName):$(imageTag) \
-                > /dev/null
-
-              echo "Docker image exists"
-
+              docker image inspect $(imageName):$(imageTag) > /dev/null
             displayName: 'Verify Docker Image'
 
+          - script: |
+              set -euxo pipefail
+              curl -fsSLo syft.tar.gz \
+                "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+              tar -xzf syft.tar.gz syft
+              sudo mv syft /usr/local/bin/
+              syft version
+            displayName: 'Install Syft'
+            retryCountOnTaskFailure: 2
+            env:
+              SYFT_VERSION: $(syftVersion)
 
           - script: |
-              set -euo pipefail
+              set -euxo pipefail
+              syft $(imageName):$(imageTag) \
+                -o cyclonedx-json=$(Build.ArtifactStagingDirectory)/sbom.cdx.json \
+                -o spdx-json=$(Build.ArtifactStagingDirectory)/sbom.spdx.json
+              ls -lh $(Build.ArtifactStagingDirectory)/sbom.*.json
+            displayName: 'Generate SBOM (Syft)'
 
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish SBOM'
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/sbom.cdx.json'
+              artifact: 'threatshield-sbom'
+
+          - script: |
+              set -e
               sudo apt-get update -qq
-
-              sudo apt-get install \
-                -y \
-                -qq \
-                wget \
-                gnupg
-
-
-              wget -qO - \
-                https://aquasecurity.github.io/trivy-repo/deb/public.key \
-                | gpg --dearmor \
-                | sudo tee /usr/share/keyrings/trivy.gpg \
-                > /dev/null
-
-
-              echo \
-                "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
-                | sudo tee \
-                  /etc/apt/sources.list.d/trivy.list
-
-
+              sudo apt-get install -y -qq wget gnupg
+              wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key \
+                | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+              echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
+                | sudo tee /etc/apt/sources.list.d/trivy.list
               sudo apt-get update -qq
-
-              sudo apt-get install \
-                -y \
-                -qq \
-                trivy
-
-
+              sudo apt-get install -y -qq trivy
               trivy --version
-
             displayName: 'Install Trivy'
-
             retryCountOnTaskFailure: 2
 
-
-
           - script: |
-              set -euo pipefail
-
-              mkdir -p \
-                $(Pipeline.Workspace)/trivy-templates
-
-
+              set -e
+              mkdir -p $(Pipeline.Workspace)/trivy-templates
               wget -q \
                 https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/junit.tpl \
-                -O \
-                $(Pipeline.Workspace)/trivy-templates/junit.tpl
-
-
-              test -f \
-                $(Pipeline.Workspace)/trivy-templates/junit.tpl
-
+                -O $(Pipeline.Workspace)/trivy-templates/junit.tpl
+              test -f $(Pipeline.Workspace)/trivy-templates/junit.tpl
             displayName: 'Download Trivy JUnit Template'
 
-
-
           - script: |
-              set -euo pipefail
-
+              set -e
               trivy image \
                 --scanners vuln \
                 --exit-code 0 \
                 --format template \
-                --template \
-                "@$(Pipeline.Workspace)/trivy-templates/junit.tpl" \
-                --output \
-                $(Common.TestResultsDirectory)/trivy-results.xml \
+                --template "@$(Pipeline.Workspace)/trivy-templates/junit.tpl" \
+                --output $(Common.TestResultsDirectory)/trivy-results.xml \
                 $(imageName):$(imageTag)
-
-            displayName: 'Generate Trivy Vulnerability Report'
-
+            displayName: 'Trivy Scan - Generate Report'
 
           - script: |
-              set -euo pipefail
-
+              set -e
               trivy image \
                 --scanners vuln \
                 --severity CRITICAL \
@@ -594,191 +448,194 @@ stages:
                 --exit-code 1 \
                 --skip-db-update \
                 $(imageName):$(imageTag)
-
-            displayName: 'Trivy Gate - Block CRITICAL Vulnerabilities'
-
+            displayName: 'Trivy Scan - Gate on CRITICAL'
 
           - task: PublishTestResults@2
             displayName: 'Publish Trivy Results'
-
             condition: succeededOrFailed()
-
             inputs:
-
               testResultsFormat: 'JUnit'
-
-              testResultsFiles: |
-                $(Common.TestResultsDirectory)/trivy-results.xml
-
-              testRunTitle: 'Trivy Container Security Scan'
-
+              testResultsFiles: '$(Common.TestResultsDirectory)/trivy-results.xml'
+              testRunTitle: 'Trivy Container Scan'
               failTaskOnFailedTests: false
 
-
           - script: |
-              set -euo pipefail
-
-              docker save \
-                $(imageName):$(imageTag) \
-                -o \
-                $(Build.ArtifactStagingDirectory)/image.tar
-
-              ls -lh \
-                $(Build.ArtifactStagingDirectory)/image.tar
-
-            displayName: 'Save Docker Image'
-
+              set -e
+              docker save $(imageName):$(imageTag) -o $(Build.ArtifactStagingDirectory)/image.tar
+              ls -lh $(Build.ArtifactStagingDirectory)/image.tar
+            displayName: 'Save Image to Tarball'
 
           - task: PublishPipelineArtifact@1
-            displayName: 'Publish Docker Image Artifact'
-
+            displayName: 'Publish Image Artifact'
             inputs:
-
-              targetPath: |
-                $(Build.ArtifactStagingDirectory)/image.tar
-
+              targetPath: '$(Build.ArtifactStagingDirectory)/image.tar'
               artifact: 'threatshield-image'
 
 
-
   - stage: AcrPush
-    displayName: 'Publish Image to Azure Container Registry'
-
-    dependsOn:
-      - DockerBuild
-      - TerraformApply
-
-    condition: |
-      and(
-        succeeded('DockerBuild'),
-        succeeded('TerraformApply'),
-        eq(
-          variables['Build.SourceBranch'],
-          'refs/heads/feature/integrate-threatshield'
-        )
-      )
-
+    displayName: 'Push ThreatShield Image to ACR'
+    dependsOn: DockerBuild
+    condition: succeeded()
     jobs:
-
       - job: PushToAcr
         displayName: 'Push ThreatShield Image to ACR'
-
-        variables:
-          OPENSSL_CONF: $(Pipeline.Workspace)/no-pq.cnf
-
         steps:
-
           - checkout: none
-
-
-          - script: |
-              set -euo pipefail
-
-              cat > "$(Pipeline.Workspace)/no-pq.cnf" <<'EOF'
-              openssl_conf = openssl_init
-
-              [openssl_init]
-              ssl_conf = ssl_sect
-
-              [ssl_sect]
-              system_default = system_default_sect
-
-              [system_default_sect]
-              Groups = X25519:secp256r1:x448:secp521r1:secp384r1
-              EOF
-
-            displayName: 'Disable post-quantum TLS (fix ClientHello EOF)'
-
 
           - download: current
             artifact: 'threatshield-image'
-
-            displayName: 'Download Docker Image Artifact'
-
+            displayName: 'Download Image Artifact'
 
           - script: |
-              set -euo pipefail
-
-              docker load \
-                -i \
-                $(Pipeline.Workspace)/threatshield-image/image.tar
-
-
-              docker image inspect \
-                $(imageName):$(imageTag) \
-                > /dev/null
-
-
-              echo "Docker image restored successfully"
-
-            displayName: 'Load Docker Image'
-
+              set -e
+              docker load -i $(Pipeline.Workspace)/threatshield-image/image.tar
+              docker images $(imageName)
+            displayName: 'Load Image'
 
           - task: AzureCLI@2
-            displayName: 'Authenticate and Push Image to ACR'
-
+            displayName: 'Push ThreatShield Image to ACR'
+            condition: succeeded()
             inputs:
-
-              azureSubscription: '$(azureServiceConnection)'
-
+              azureSubscription: 'threatshield-azure'
               scriptType: 'bash'
-
               scriptLocation: 'inlineScript'
-
               inlineScript: |
-
                 set -euo pipefail
+                ACR_NAME="acrthreatshieldprasad26"
+                IMAGE="$(imageName)"
+                TAG="$(imageTag)"
+                az acr login --name "$ACR_NAME"
+                ACR_LOGIN_SERVER=$(az acr show --name "$ACR_NAME" --query loginServer -o tsv)
+                docker tag "$IMAGE:$TAG" "$ACR_LOGIN_SERVER/$IMAGE:$TAG"
+                docker push "$ACR_LOGIN_SERVER/$IMAGE:$TAG"
+                echo "Image pushed to ACR successfully"
 
 
-                echo "Azure authentication successful"
+  - stage: JuiceShopHoneypot
+    displayName: 'Juice Shop Honeypot - Scan & Push'
+    dependsOn: TerraformApply
+    condition: >-
+      and(succeeded(),
+          eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - job: ScanAndPush
+        displayName: 'Trivy + SBOM + Push Juice Shop'
+        steps:
+          - checkout: none
 
-                az account show \
-                  --query "{Subscription:name,Tenant:tenantId}" \
-                  --output table
+          - script: |
+              set -euxo pipefail
+              docker pull $(juiceShopUpstream)
+              docker tag $(juiceShopUpstream) $(juiceShopImage):$(imageTag)
+            displayName: 'Pull Juice Shop image'
+            retryCountOnTaskFailure: 2
+
+          - script: |
+              set -e
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq wget gnupg
+              wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key \
+                | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+              echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
+                | sudo tee /etc/apt/sources.list.d/trivy.list
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq trivy
+              trivy --version
+            displayName: 'Install Trivy'
+            retryCountOnTaskFailure: 2
+
+          - script: |
+              set -e
+              mkdir -p $(Common.TestResultsDirectory)
+              trivy image \
+                --scanners vuln \
+                --exit-code 0 \
+                --format table \
+                $(juiceShopImage):$(imageTag) \
+                | tee $(Common.TestResultsDirectory)/juiceshop-trivy.txt
+            displayName: 'Trivy Scan Juice Shop (report only)'
+
+          - script: |
+              set -euxo pipefail
+              curl -fsSLo syft.tar.gz \
+                "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+              tar -xzf syft.tar.gz syft
+              sudo mv syft /usr/local/bin/
+              syft $(juiceShopImage):$(imageTag) \
+                -o cyclonedx-json=$(Build.ArtifactStagingDirectory)/juiceshop-sbom.cdx.json
+            displayName: 'Generate Juice Shop SBOM (Syft)'
+            env:
+              SYFT_VERSION: $(syftVersion)
+
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish Juice Shop SBOM'
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/juiceshop-sbom.cdx.json'
+              artifact: 'juiceshop-sbom'
+
+          - task: AzureCLI@2
+            displayName: 'Push Juice Shop to ACR'
+            inputs:
+              azureSubscription: 'threatshield-azure'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -euo pipefail
+                ACR_NAME="acrthreatshieldprasad26"
+                az acr login --name "$ACR_NAME"
+                ACR_LOGIN_SERVER=$(az acr show --name "$ACR_NAME" --query loginServer -o tsv)
+                docker tag $(juiceShopImage):$(imageTag) "$ACR_LOGIN_SERVER/$(juiceShopImage):$(imageTag)"
+                docker push "$ACR_LOGIN_SERVER/$(juiceShopImage):$(imageTag)"
+                echo "Juice Shop pushed to ACR"
 
 
-                echo "Checking ACR"
+  - stage: DeployAks
+    displayName: 'Deploy to AKS'
+    dependsOn:
+      - AcrPush
+      - JuiceShopHoneypot
+    condition: >-
+      and(succeeded(),
+          eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: DeployWorkloads
+        displayName: 'kubectl apply (ThreatShield + Juice Shop)'
+        environment: 'threatshield-prod'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
 
-                az acr show \
-                  --name "$(acrName)" \
-                  --query "{Name:name,LoginServer:loginServer}" \
-                  --output table
+                - task: AzureCLI@2
+                  displayName: 'Render manifests and apply'
+                  inputs:
+                    azureSubscription: 'threatshield-azure'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      set -euo pipefail
+                      az aks get-credentials \
+                        --resource-group "$(aksResourceGroup)" \
+                        --name "$(aksClusterName)" \
+                        --overwrite-existing
 
+                      command -v kubectl >/dev/null || az aks install-cli
+                      command -v envsubst >/dev/null || sudo apt-get install -y -qq gettext-base
 
-                echo "Authenticating Docker to ACR"
+                      ACR_LOGIN_SERVER=$(az acr show --name "acrthreatshieldprasad26" --query loginServer -o tsv)
+                      export ACR_LOGIN_SERVER
+                      export IMAGE_TAG="$(imageTag)"
 
-                az acr login \
-                  --name "$(acrName)"
-
-
-                ACR_LOGIN_SERVER=$(az acr show \
-                  --name "$(acrName)" \
-                  --query loginServer \
-                  --output tsv)
-
-
-                echo "Registry: $ACR_LOGIN_SERVER"
-
-
-                echo "Tagging image"
-
-                docker tag \
-                  $(imageName):$(imageTag) \
-                  $ACR_LOGIN_SERVER/$(imageName):$(imageTag)
-
-
-                echo "Pushing image"
-
-                docker push \
-                  $ACR_LOGIN_SERVER/$(imageName):$(imageTag)
-
-
-                echo "Verifying repository"
-
-                az acr repository show-tags \
-                  --name "$(acrName)" \
-                  --repository "$(imageName)" \
-                  --output table
-
-
-                echo "Azure ThreatShield image successfully published"
+                      if [ -d "$(k8sManifestDir)" ]; then
+                        for f in $(k8sManifestDir)/*.yaml; do
+                          echo "Applying $f"
+                          envsubst '${ACR_LOGIN_SERVER} ${IMAGE_TAG}' < "$f" | kubectl apply -f -
+                        done
+                        kubectl rollout status deployment/juice-shop   -n honeypot     --timeout=180s
+                        kubectl rollout status deployment/threatshield -n threatshield --timeout=180s
+                        kubectl get svc -n honeypot
+                        kubectl get svc -n threatshield
+                      else
+                        echo "No manifests found in $(k8sManifestDir) yet - skipping apply."
+                      fi
