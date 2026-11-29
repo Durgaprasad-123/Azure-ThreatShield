@@ -8,6 +8,10 @@ pool:
   vmImage: 'ubuntu-latest'
 
 variables:
+  PIP_CACHE_DIR: $(Pipeline.Workspace)/.pip-cache
+  PIP_DEFAULT_TIMEOUT: '300'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
   terraformWorkingDirectory: 'infra/terraform'
   terraformVersion: '1.15.7'
 
@@ -42,7 +46,7 @@ stages:
     jobs:
       - job: PythonValidation
         displayName: 'Validate Python Application'
-        timeoutInMinutes: 20
+        timeoutInMinutes: 25
         steps:
           - checkout: self
             clean: true
@@ -53,19 +57,28 @@ stages:
               versionSpec: '3.12'
               addToPath: true
 
+          - task: Cache@2
+            displayName: 'Cache pip'
+            inputs:
+              key: 'pip | "$(Agent.OS)" | requirements.txt'
+              restoreKeys: |
+                pip | "$(Agent.OS)"
+              path: $(PIP_CACHE_DIR)
+
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5 6; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-              retry python -m pip install --upgrade pip
               retry python -m pip install --prefer-binary --progress-bar off \
-                --retries 3 --timeout 30 \
+                --retries 5 --timeout 300 \
                 -r requirements.txt ruff
               python -m pip check
               ruff --version
             displayName: 'Install dependencies'
-            timeoutInMinutes: 10
-            retryCountOnTaskFailure: 3
+            timeoutInMinutes: 20
+            retryCountOnTaskFailure: 2
+            env:
+              PIP_DEFAULT_TIMEOUT: '300'
 
           - script: |
               set -e
@@ -85,7 +98,7 @@ stages:
     jobs:
       - job: SecretsAndSca
         displayName: 'Gitleaks & pip-audit'
-        timeoutInMinutes: 20
+        timeoutInMinutes: 25
         steps:
           - checkout: self
             clean: true
@@ -99,7 +112,7 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo gitleaks.tar.gz \
                 "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
@@ -118,9 +131,9 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-              retry python -m pip install --prefer-binary --retries 3 --timeout 30 pip-audit
+              retry python -m pip install --prefer-binary --retries 5 --timeout 300 pip-audit
               pip-audit --version
               pip-audit -r requirements.txt \
                 --format json \
@@ -143,7 +156,7 @@ stages:
     jobs:
       - job: SonarScan
         displayName: 'SonarQube Cloud Analysis'
-        timeoutInMinutes: 20
+        timeoutInMinutes: 25
         steps:
           - checkout: self
             clean: true
@@ -174,14 +187,14 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-              retry python -m pip install --prefer-binary --retries 3 --timeout 30 \
+              retry python -m pip install --prefer-binary --retries 5 --timeout 300 \
                 -r requirements.txt pytest coverage
               coverage run -m pytest
               coverage xml -o coverage.xml
             displayName: 'Run tests with coverage'
-            retryCountOnTaskFailure: 3
+            retryCountOnTaskFailure: 2
 
           - task: SonarCloudAnalyze@4
             displayName: 'Run SonarQube Cloud analysis'
@@ -207,7 +220,7 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
                 "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
@@ -246,9 +259,9 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
-              retry python -m pip install --retries 3 --timeout 30 checkov==3.4.6
+              retry python -m pip install --retries 5 --timeout 300 checkov==3.4.6
               checkov --version
             displayName: 'Install Checkov'
             retryCountOnTaskFailure: 3
@@ -292,7 +305,7 @@ stages:
 
                 - script: |
                     set -euxo pipefail
-                    retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+                    retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
                     retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
                       "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
@@ -386,7 +399,7 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
                 "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
@@ -410,7 +423,7 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry sudo apt-get -o Acquire::Retries=5 update -qq
               retry sudo apt-get install -y -qq wget gnupg
@@ -427,7 +440,7 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               mkdir -p $(Pipeline.Workspace)/trivy-templates
               retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo \
@@ -439,7 +452,6 @@ stages:
 
           - script: |
               set -e
-              # DB download can be flaky; retry the report scan
               for i in 1 2 3; do
                 trivy image \
                   --scanners vuln \
@@ -539,7 +551,7 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry docker pull $(juiceShopUpstream)
               docker tag $(juiceShopUpstream) $(juiceShopImage):$(imageTag)
@@ -548,7 +560,7 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry sudo apt-get -o Acquire::Retries=5 update -qq
               retry sudo apt-get install -y -qq wget gnupg
@@ -578,7 +590,7 @@ stages:
 
           - script: |
               set -euxo pipefail
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 10s"; sleep 10; done; return 1; }
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
 
               retry curl --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
                 "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
