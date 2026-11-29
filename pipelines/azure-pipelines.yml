@@ -65,14 +65,13 @@ stages:
                 pip | "$(Agent.OS)"
               path: $(PIP_CACHE_DIR)
 
+          # Resilient install: task-level retry handles transient PyPI/TLS
+          # drops, and the generous timeout/retry env values give pip room.
+          # (Dropped the pip self-upgrade — the agent already ships pip, and
+          # that line was the first thing to fail on a flaky connection.)
           - script: |
               set -euxo pipefail
-              # Prefer IPv4 — persistent SSL EOF to pypi.org (Fastly) is a broken IPv6 path
-              sudo bash -c 'echo "precedence ::ffff:0:0/96  100" >> /etc/gai.conf'
-
-              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
-              retry python -m pip install --prefer-binary --progress-bar off \
-                --timeout 300 --retries 5 \
+              python -m pip install --prefer-binary --progress-bar off \
                 -r requirements.txt ruff
               python -m pip check
               ruff --version
