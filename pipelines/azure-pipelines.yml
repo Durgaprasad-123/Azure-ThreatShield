@@ -35,8 +35,8 @@ variables:
   juiceShopUpstream: 'bkimminich/juice-shop:latest'
   juiceShopImage: 'juice-shop'
 
-  aksClusterName: 'aks-threatshield'
-  aksResourceGroup: 'rg-threatshield'
+  aksClusterName: 'aks-threatshield-dev'
+  aksResourceGroup: 'rg-threatshield-dev'
   k8sManifestDir: 'k8s'
 
 stages:
