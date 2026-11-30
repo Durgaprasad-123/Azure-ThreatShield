@@ -33,16 +33,18 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
-          # TCP probe: confirms uvicorn is accepting connections without
-          # assuming a specific HTTP route exists. Swap to httpGet with a
-          # real health path (e.g. /health) if your app exposes one.
+          # HTTP probe against the app's own /health (shallow — no upstream
+          # calls), so an external (ThreatFox) outage degrades a feature
+          # instead of restart-looping the pod.
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /health
               port: 8000
             initialDelaySeconds: 10
             periodSeconds: 10
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /health
               port: 8000
             initialDelaySeconds: 20
             periodSeconds: 20
