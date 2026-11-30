@@ -1,7 +1,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: threatshield          
+  name: threatshield          # must match the rollout check in the pipeline
   namespace: threatshield
   labels:
     app: threatshield
@@ -15,13 +15,17 @@ spec:
       labels:
         app: threatshield
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001        # matches USER 10001 in the Dockerfile
+        fsGroup: 10001
       containers:
         - name: threatshield
           # envsubst fills these two at deploy time:
           image: ${ACR_LOGIN_SERVER}/azure-threatshield:${IMAGE_TAG}
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 8000  
+            - containerPort: 8000   # matches EXPOSE 8000 / uvicorn --port 8000
           resources:
             requests:
               cpu: 100m
@@ -29,26 +33,30 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
+          # TCP probe: confirms uvicorn is accepting connections without
+          # assuming a specific HTTP route exists. Swap to httpGet with a
+          # real health path (e.g. /health) if your app exposes one.
           readinessProbe:
-            httpGet:
-              path: /              
+            tcpSocket:
               port: 8000
             initialDelaySeconds: 10
             periodSeconds: 10
           livenessProbe:
-            httpGet:
-              path: /
+            tcpSocket:
               port: 8000
             initialDelaySeconds: 20
             periodSeconds: 20
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-            # Uncomment once you've confirmed the image runs as non-root and
-            # doesn't need a writable root filesystem:
-            # runAsNonRoot: true
-            # readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
@@ -58,7 +66,8 @@ metadata:
   labels:
     app: threatshield
 spec:
-
+  # ClusterIP keeps the detection app internal. Switch to LoadBalancer
+  # if you want to reach its API/UI from outside the cluster.
   type: ClusterIP
   selector:
     app: threatshield
