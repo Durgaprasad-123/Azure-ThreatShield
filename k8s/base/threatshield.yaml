@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: threatshield          
+  namespace: threatshield
+  labels:
+    app: threatshield
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: threatshield
+  template:
+    metadata:
+      labels:
+        app: threatshield
+    spec:
+      containers:
+        - name: threatshield
+          # envsubst fills these two at deploy time:
+          image: ${ACR_LOGIN_SERVER}/azure-threatshield:${IMAGE_TAG}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000  
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /              
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            # Uncomment once you've confirmed the image runs as non-root and
+            # doesn't need a writable root filesystem:
+            # runAsNonRoot: true
+            # readOnlyRootFilesystem: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: threatshield
+  namespace: threatshield
+  labels:
+    app: threatshield
+spec:
+
+  type: ClusterIP
+  selector:
+    app: threatshield
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000
