@@ -1,14 +1,14 @@
-apiversion: v1
+apiVersion: v1
 kind: Namespace
 metadata:
   name: threatshield
   labels:
-    app.kubernetes.io/partof: threatshield
+    app.kubernetes.io/part-of: threatshield
 ---
-apiversion: v1
+apiVersion: v1
 kind: Namespace
 metadata:
   name: honeypot
   labels:
-    app.kubernetes.io/partof: honeypot
-    
+    app.kubernetes.io/part-of: honeypot
+    purpose: honeypot
