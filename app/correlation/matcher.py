@@ -1,29 +1,91 @@
-"""Correlation of threat indicators against observed workload network activity.
+"""Correlate scored threat indicators against observed network flows.
 
-STUB — not implemented yet.
+A bare indicator risk score says "this IP is dangerous in general". Correlation
+answers the question that actually matters operationally: "did any of my
+workloads talk to it, and was that traffic allowed or blocked?"
 
-Correlation needs Kubernetes network flow data (e.g. Cilium Hubble flow logs)
-to match threat IPs against what the workloads are actually talking to. That
-collection does not exist in the repo yet, so there is nothing to match
-against. Build the Hubble flow collection first, then implement match_flows()
-here to join flows with scored indicators.
+The matching logic is pure and fully testable with synthetic flows (see
+synthetic_flows.py). Only the *source* of real flows (Cilium Hubble) is still
+to be wired in; the join below does not change when that happens.
+
+Each correlation hit carries a WORKLOAD-SPECIFIC risk: the indicator's own
+risk score scaled by traffic evidence. Traffic that was allowed through
+(FORWARDED) keeps full weight; traffic that policy blocked (DROPPED) is scaled
+down, because a blocked connection to a bad IP means your NetworkPolicy did its
+job.
 """
+
+# How much observed traffic evidence weighs on the indicator's own risk.
+VERDICT_MULTIPLIER = {
+    "FORWARDED": 1.0,   # connection was allowed -> full risk
+    "DROPPED": 0.3,     # blocked by policy -> much lower, defence worked
+}
+DEFAULT_MULTIPLIER = 0.5
 
 
 def match_flows(indicators: list, flows: list) -> list:
-    """Match scored indicators against observed network flows.
+    """Correlate scored indicators with observed flows.
 
     Args:
-        indicators: scored threat indicators (see correlation.risk_score).
-        flows: observed egress/ingress flows from the cluster (Hubble).
+        indicators: scored indicators (each should have 'ip' and 'risk_score';
+            run correlation.risk_score.score_indicators first).
+        flows: observed network flows (see synthetic_flows.get_synthetic_flows).
 
     Returns:
-        indicators that were seen in actual cluster traffic.
-
-    Raises:
-        NotImplementedError: until Hubble flow collection is in place.
+        One hit per (indicator IP, workload, namespace) seen in traffic,
+        enriched with the workload, flow count, whether any flow was allowed,
+        and a workload-specific risk. Sorted highest workload_risk first.
     """
-    raise NotImplementedError(
-        "Correlation requires Kubernetes flow collection (Hubble), "
-        "which is not yet implemented."
-    )
+    by_ip = {i["ip"]: i for i in indicators if "ip" in i}
+    accumulators = {}
+
+    for flow in flows:
+        # An indicator IP is always a public peer, never a pod, so check both
+        # ends: whichever end matches an indicator is the malicious peer, and
+        # the other end identifies the workload involved.
+        for peer_ip, workload_side in (
+            (flow.get("dst_ip"), "src"),
+            (flow.get("src_ip"), "dst"),
+        ):
+            indicator = by_ip.get(peer_ip)
+            if indicator is None:
+                continue
+
+            workload = flow.get(f"{workload_side}_workload", "unknown")
+            namespace = flow.get(f"{workload_side}_namespace", "unknown")
+            key = (peer_ip, workload, namespace)
+
+            acc = accumulators.setdefault(
+                key,
+                {
+                    "indicator": indicator,
+                    "workload": workload,
+                    "namespace": namespace,
+                    "flow_count": 0,
+                    "allowed": False,
+                },
+            )
+            acc["flow_count"] += 1
+            if str(flow.get("verdict", "")).upper() == "FORWARDED":
+                acc["allowed"] = True
+
+    hits = []
+    for acc in accumulators.values():
+        base_risk = acc["indicator"].get("risk_score", 0)
+        verdict = "FORWARDED" if acc["allowed"] else "DROPPED"
+        multiplier = VERDICT_MULTIPLIER.get(verdict, DEFAULT_MULTIPLIER)
+        workload_risk = round(base_risk * multiplier, 1)
+
+        hits.append(
+            {
+                **acc["indicator"],
+                "workload": acc["workload"],
+                "namespace": acc["namespace"],
+                "flow_count": acc["flow_count"],
+                "traffic_allowed": acc["allowed"],
+                "workload_risk": workload_risk,
+            }
+        )
+
+    hits.sort(key=lambda h: h["workload_risk"], reverse=True)
+    return hits
