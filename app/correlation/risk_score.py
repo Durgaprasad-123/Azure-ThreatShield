@@ -53,8 +53,7 @@ def _recency_factor(first_seen, half_life_days: int = 14) -> float:
         return 0.5
 
     age_days = (datetime.now(UTC) - seen).days
-    if age_days < 0:
-        age_days = 0  # guard against clock skew / future timestamps
+    age_days = max(age_days, 0)  # guard against clock skew / future timestamps
     return 0.5 ** (age_days / half_life_days)
 
 

@@ -1,11 +1,11 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.correlation.risk_score import score_indicator, score_indicators
 
 
 def _now_str(days_ago: int = 0) -> str:
     """A ThreatFox-style timestamp N days in the past (default: now)."""
-    moment = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    moment = datetime.now(UTC) - timedelta(days=days_ago)
     return moment.strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
