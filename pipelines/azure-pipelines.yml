@@ -673,8 +673,14 @@ stages:
                 echo "Signing $IMAGE_REF"
 
                 # COSIGN_PRIVATE_KEY holds the base64 of cosign.key (avoids PEM
-                # newline mangling in CI variables); decode back to a real PEM.
-                echo "$COSIGN_PRIVATE_KEY" | base64 -d > cosign.key
+                # newline mangling in CI variables). Strip any stray whitespace
+                # (e.g. CR from a Windows copy) before decoding back to a PEM.
+                printf '%s' "$COSIGN_PRIVATE_KEY" | tr -d '[:space:]' | base64 -d > cosign.key
+                if ! head -1 cosign.key | grep -q "BEGIN"; then
+                  echo "COSIGN_PRIVATE_KEY did not decode to a PEM. Store it as the base64 of cosign.key, not the raw PEM." >&2
+                  rm -f cosign.key
+                  exit 1
+                fi
                 cosign sign --key cosign.key --tlog-upload=false --yes "$IMAGE_REF"
                 rm -f cosign.key
             env:
