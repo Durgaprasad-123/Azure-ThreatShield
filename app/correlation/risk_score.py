@@ -10,18 +10,20 @@ confidence) drags the score down, so a weeks-old low-confidence hit never
 ranks as critical.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 # Tune these weights as you learn which threat types matter most to you.
 THREAT_TYPE_WEIGHTS = {
-    "botnet_cc": 1.0,        
+    "botnet_cc": 1.0,          # command-and-control = worst case
     "c2_server": 1.0,
     "payload_delivery": 0.8,
     "malware_download": 0.8,
     "phishing": 0.6,
 }
-DEFAULT_TYPE_WEIGHT = 0.5    
+DEFAULT_TYPE_WEIGHT = 0.5      # unknown type -> middle ground, never 0
 
+# ThreatFox first_seen looks like "2026-11-30 12:00:00 UTC".
+# If the real format differs, this is the one line to adjust.
 _FIRST_SEEN_FORMAT = "%Y-%m-%d %H:%M:%S %Z"
 
 
@@ -46,11 +48,11 @@ def _recency_factor(first_seen, half_life_days: int = 14) -> float:
     """
     try:
         seen = datetime.strptime(first_seen, _FIRST_SEEN_FORMAT)
-        seen = seen.replace(tzinfo=timezone.utc)
+        seen = seen.replace(tzinfo=UTC)
     except (ValueError, TypeError):
         return 0.5
 
-    age_days = (datetime.now(timezone.utc) - seen).days
+    age_days = (datetime.now(UTC) - seen).days
     if age_days < 0:
         age_days = 0  # guard against clock skew / future timestamps
     return 0.5 ** (age_days / half_life_days)
