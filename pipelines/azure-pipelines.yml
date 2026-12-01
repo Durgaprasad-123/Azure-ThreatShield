@@ -1,7 +1,6 @@
 trigger:
   branches:
     include:
-      - main
       - feature/integrate-threatshield
 
 pool:
@@ -26,6 +25,7 @@ variables:
 
   gitleaksVersion: '8.30.1'
   syftVersion: '1.45.1'
+  cosignVersion: '3.1.6'
 
   sonarServiceConnection: 'SonarQube-Cloud'
   sonarOrganization: 'azure-threat-shield'
@@ -200,7 +200,7 @@ stages:
 
           - task: SonarCloudPrepare@4
             displayName: 'Prepare SonarQube Cloud analysis'
-            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
             retryCountOnTaskFailure: 3
             inputs:
               SonarCloud: '$(sonarServiceConnection)'
@@ -236,19 +236,19 @@ stages:
               coverage run -m pytest
               coverage xml -o coverage.xml
             displayName: 'Run tests with coverage'
-            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
             retryCountOnTaskFailure: 2
             env:
               PIP_DEFAULT_TIMEOUT: '300'
 
           - task: SonarCloudAnalyze@4
             displayName: 'Run SonarQube Cloud analysis'
-            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
             retryCountOnTaskFailure: 3
 
           - task: SonarCloudPublish@4
             displayName: 'Publish Quality Gate Result'
-            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
             inputs:
               pollingTimeoutSec: '300'
 
@@ -596,6 +596,101 @@ stages:
                 echo "Image pushed to ACR successfully"
 
 
+  - stage: SignImage
+    displayName: 'Sign ThreatShield Image (cosign)'
+    dependsOn: AcrPush
+    condition: succeeded()
+    jobs:
+      - job: Sign
+        displayName: 'cosign sign by digest'
+        steps:
+          - checkout: none
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo cosign \
+                "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+              sudo install -m 0755 cosign /usr/local/bin/cosign
+              cosign version
+            displayName: 'Install cosign'
+            retryCountOnTaskFailure: 3
+            env:
+              COSIGN_VERSION: $(cosignVersion)
+
+          - task: AzureCLI@2
+            displayName: 'Resolve digest and sign'
+            inputs:
+              azureSubscription: 'threatshield-azure'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -euo pipefail
+                ACR_NAME="acrthreatshieldprasad26"
+                az acr login --name "$ACR_NAME"
+                ACR_LOGIN_SERVER=$(az acr show --name "$ACR_NAME" --query loginServer -o tsv)
+
+                # Sign by digest, never by tag (tags are mutable).
+                DIGEST=$(az acr repository show \
+                  --name "$ACR_NAME" \
+                  --image "$(imageName):$(imageTag)" \
+                  --query digest -o tsv)
+                IMAGE_REF="$ACR_LOGIN_SERVER/$(imageName)@$DIGEST"
+                echo "Signing $IMAGE_REF"
+
+                echo "$COSIGN_PRIVATE_KEY" > cosign.key
+                cosign sign --key cosign.key --tlog-upload=false --yes "$IMAGE_REF"
+                rm -f cosign.key
+            env:
+              COSIGN_PRIVATE_KEY: $(COSIGN_PRIVATE_KEY)
+              COSIGN_PASSWORD: $(COSIGN_PASSWORD)
+
+
+  - stage: VerifyImage
+    displayName: 'Verify Image Signature (cosign)'
+    dependsOn: SignImage
+    condition: succeeded()
+    jobs:
+      - job: Verify
+        displayName: 'cosign verify by digest'
+        steps:
+          - checkout: self        # needed to read cosign.pub from the repo
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo cosign \
+                "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+              sudo install -m 0755 cosign /usr/local/bin/cosign
+              cosign version
+            displayName: 'Install cosign'
+            retryCountOnTaskFailure: 3
+            env:
+              COSIGN_VERSION: $(cosignVersion)
+
+          - task: AzureCLI@2
+            displayName: 'Resolve digest and verify'
+            inputs:
+              azureSubscription: 'threatshield-azure'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -euo pipefail
+                ACR_NAME="acrthreatshieldprasad26"
+                az acr login --name "$ACR_NAME"
+                ACR_LOGIN_SERVER=$(az acr show --name "$ACR_NAME" --query loginServer -o tsv)
+
+                DIGEST=$(az acr repository show \
+                  --name "$ACR_NAME" \
+                  --image "$(imageName):$(imageTag)" \
+                  --query digest -o tsv)
+                IMAGE_REF="$ACR_LOGIN_SERVER/$(imageName)@$DIGEST"
+                echo "Verifying $IMAGE_REF"
+
+                # Fails the stage (and blocks deploy) if the signature doesn't match.
+                cosign verify --key cosign.pub --insecure-ignore-tlog=true "$IMAGE_REF"
+
+
   - stage: JuiceShopHoneypot
     displayName: 'Juice Shop Honeypot - Scan & Push'
     dependsOn: TerraformApply
@@ -687,12 +782,11 @@ stages:
   - stage: DeployAks
     displayName: 'Deploy to AKS'
     dependsOn:
-      - AcrPush
+      - VerifyImage
       - JuiceShopHoneypot
     condition: >-
       and(succeeded(),
-          or(eq(variables['Build.SourceBranch'], 'refs/heads/main'),
-             eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield')))
+          eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
     jobs:
       - deployment: DeployWorkloads
         displayName: 'kubectl apply (ThreatShield + Juice Shop)'
