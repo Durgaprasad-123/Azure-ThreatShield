@@ -35,8 +35,8 @@ variables:
   juiceShopUpstream: 'bkimminich/juice-shop:latest'
   juiceShopImage: 'juice-shop'
 
-  aksClusterName: 'aks-threatshield'
-  aksResourceGroup: 'rg-threatshield'
+  aksClusterName: 'aks-threatshield-dev'
+  aksResourceGroup: 'rg-threatshield-dev'
   k8sManifestDir: 'k8s'
 
 stages:
@@ -691,7 +691,8 @@ stages:
       - JuiceShopHoneypot
     condition: >-
       and(succeeded(),
-          eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+          or(eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+             eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield')))
     jobs:
       - deployment: DeployWorkloads
         displayName: 'kubectl apply (ThreatShield + Juice Shop)'
