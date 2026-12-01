@@ -26,6 +26,10 @@ variables:
   gitleaksVersion: '8.30.1'
   syftVersion: '1.45.1'
   cosignVersion: '2.4.1'
+  conftestVersion: '0.56.0'
+  # cosign v2.x: '--tlog-upload=false' works cleanly here. v3 deprecated it in
+  # favour of a signing-config, which breaks the simple key-pair flow below.
+  # v3-generated keys remain fully compatible with v2 sign/verify.
 
   sonarServiceConnection: 'SonarQube-Cloud'
   sonarOrganization: 'azure-threat-shield'
@@ -347,6 +351,36 @@ stages:
               failTaskOnFailedTests: false
 
 
+  - stage: K8sPolicy
+    displayName: 'OPA Policy Check (Kubernetes manifests)'
+    dependsOn: Validation
+    condition: succeeded()
+    jobs:
+      - job: Conftest
+        displayName: 'conftest - evaluate k8s manifests'
+        steps:
+          - checkout: self
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo conftest.tar.gz \
+                "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz"
+              tar -xzf conftest.tar.gz conftest
+              sudo install -m 0755 conftest /usr/local/bin/conftest
+              conftest --version
+            displayName: 'Install conftest'
+            retryCountOnTaskFailure: 3
+            env:
+              CONFTEST_VERSION: $(conftestVersion)
+
+          - script: |
+              set -e
+              # Fails the stage on any deny rule (blocks deploy).
+              conftest test k8s/base/*.yaml k8s/network-policies/*.yaml --policy policy
+            displayName: 'conftest test k8s manifests'
+
+
   - stage: TerraformApply
     displayName: 'Provision Infrastructure'
     dependsOn: IacSecurity
@@ -638,7 +672,9 @@ stages:
                 IMAGE_REF="$ACR_LOGIN_SERVER/$(imageName)@$DIGEST"
                 echo "Signing $IMAGE_REF"
 
-                echo "$COSIGN_PRIVATE_KEY" > cosign.key
+                # COSIGN_PRIVATE_KEY holds the base64 of cosign.key (avoids PEM
+                # newline mangling in CI variables); decode back to a real PEM.
+                echo "$COSIGN_PRIVATE_KEY" | base64 -d > cosign.key
                 cosign sign --key cosign.key --tlog-upload=false --yes "$IMAGE_REF"
                 rm -f cosign.key
             env:
@@ -784,6 +820,7 @@ stages:
     dependsOn:
       - VerifyImage
       - JuiceShopHoneypot
+      - K8sPolicy
     condition: >-
       and(succeeded(),
           eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
