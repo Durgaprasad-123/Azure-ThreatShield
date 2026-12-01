@@ -23,3 +23,7 @@ crash.log
 .idea/
 
 *.tfplan
+
+cosign.key
+
+cosign.key
