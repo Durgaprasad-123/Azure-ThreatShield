@@ -3,6 +3,7 @@ from fastapi import FastAPI, HTTPException
 from app.collector.deduplicator import remove_duplicates
 from app.collector.threatfox import fetch_threatfox_indicators
 from app.collector.validator import is_valid_public_ip
+from app.correlation.risk_score import score_indicators
 
 app = FastAPI()
 @app.get("/health", tags=["Health Check"])
@@ -49,4 +50,29 @@ def validated_indicators():
         raise HTTPException(
             status_code=503,
             detail="ThreatFox indicators could not be processed"
+        ) from exc
+
+
+@app.get("/indicators/scored", tags=["Scored IPs"])
+def scored_indicators():
+    try:
+        indicators = fetch_threatfox_indicators()
+
+        valid_indicators = [
+            indicator
+            for indicator in indicators
+            if is_valid_public_ip(indicator["ip"])
+        ]
+        unique_indicators = remove_duplicates(valid_indicators)
+        scored = score_indicators(unique_indicators)
+
+        return {
+            "total_count": len(scored),
+            "indicators": scored
+        }
+
+    except (RuntimeError, TypeError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="ThreatFox indicators could not be scored"
         ) from exc
