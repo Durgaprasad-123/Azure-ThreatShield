@@ -1,0 +1,17 @@
+# TEST-ONLY policy that WEAKENS the honeypot by allowing all egress.
+# Used to demonstrate a bad policy change + rollback. Never applied by the
+# pipeline (it lives outside k8s/network-policies/, which the deploy applies).
+#
+#   weaken:   kubectl apply  -f tests/netpol/allow-all-egress.yaml
+#   rollback: kubectl delete -f tests/netpol/allow-all-egress.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: temp-allow-all-egress
+  namespace: honeypot
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - {}   # allow all outbound - intentionally insecure, for the rollback demo
