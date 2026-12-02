@@ -381,6 +381,56 @@ stages:
             displayName: 'conftest test k8s manifests'
 
 
+  - stage: DastScan
+    displayName: 'DAST - OWASP ZAP Baseline (Juice Shop)'
+    dependsOn: Validation
+    condition: succeeded()
+    jobs:
+      - job: ZapBaseline
+        displayName: 'ZAP baseline scan (report-only)'
+        steps:
+          - checkout: none
+
+          - script: |
+              set -euxo pipefail
+              # Spin up the target app in the agent - no cluster needed.
+              docker run -d --name juiceshop -p 3000:3000 bkimminich/juice-shop
+              # Wait until it answers before scanning.
+              for i in $(seq 1 40); do
+                if curl -fsS http://localhost:3000 >/dev/null 2>&1; then
+                  echo "Juice Shop is up"; break
+                fi
+                echo "waiting for Juice Shop ($i/40)"; sleep 5
+              done
+            displayName: 'Start Juice Shop target'
+
+          - script: |
+              set -x
+              REPORT_DIR="$(Build.ArtifactStagingDirectory)/zap"
+              mkdir -p "$REPORT_DIR"
+              chmod 777 "$REPORT_DIR"   # ZAP container writes as uid 1000
+              # Juice Shop is intentionally vulnerable, so ZAP will always find
+              # issues. Run report-only (-I ignores warnings) and never fail the
+              # build; the value is the published report, not a pass/fail gate.
+              docker run --rm --network host \
+                -v "$REPORT_DIR:/zap/wrk:rw" \
+                ghcr.io/zaproxy/zaproxy:stable \
+                zap-baseline.py -t http://localhost:3000 \
+                  -r zap-report.html -J zap-report.json -I || true
+            displayName: 'Run ZAP baseline'
+
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish ZAP report'
+            condition: succeededOrFailed()
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)/zap'
+              ArtifactName: 'zap-dast-report'
+
+          - script: docker rm -f juiceshop || true
+            displayName: 'Tear down Juice Shop'
+            condition: always()
+
+
   - stage: TerraformApply
     displayName: 'Provision Infrastructure'
     dependsOn: IacSecurity
