@@ -50,6 +50,9 @@ metadata:
     app: juice-shop
 spec:
   type: LoadBalancer
+  # Preserve the real client source IP (default 'Cluster' SNATs it to a node IP).
+  # The honeypot's whole value is seeing WHO connected, so this must be Local.
+  externalTrafficPolicy: Local
   selector:
     app: juice-shop
   ports:
