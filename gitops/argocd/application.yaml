@@ -1,0 +1,28 @@
+# Argo CD Application: GitOps for the ThreatShield policy layer.
+#
+# Watches k8s/network-policies/ (plain YAML - NetworkPolicies + the
+# auto-remediation CiliumClusterwideNetworkPolicy blocklist) and syncs it to
+# the cluster. Deployments stay with the Azure DevOps pipeline because their
+# manifests are envsubst-templated, which Argo can't expand.
+#
+# Sync is MANUAL (no `automated:` block) = "approved sync": after a remediation
+# PR is merged, Argo shows the app OutOfSync and a human clicks Sync to apply.
+# That human click is the governance gate.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: threatshield-policies
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Durgaprasad-123/Azure-ThreatShield.git
+    targetRevision: feature/integrate-threatshield
+    path: k8s/network-policies
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default        # only used for cluster-scoped / namespace-less resources
+  syncPolicy:
+    syncOptions:
+      - ApplyOutOfSyncOnly=true
+    # No `automated:` block on purpose -> manual (approved) sync.

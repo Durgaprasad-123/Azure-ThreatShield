@@ -14,13 +14,13 @@ from datetime import UTC, datetime
 
 # Tune these weights as you learn which threat types matter most to you.
 THREAT_TYPE_WEIGHTS = {
-    "botnet_cc": 1.0,          # command-and-control = worst case
+    "botnet_cc": 1.0,  # command-and-control = worst case
     "c2_server": 1.0,
     "payload_delivery": 0.8,
     "malware_download": 0.8,
     "phishing": 0.6,
 }
-DEFAULT_TYPE_WEIGHT = 0.5      # unknown type -> middle ground, never 0
+DEFAULT_TYPE_WEIGHT = 0.5  # unknown type -> middle ground, never 0
 
 # ThreatFox first_seen looks like "2026-11-30 12:00:00 UTC".
 # If the real format differs, this is the one line to adjust.

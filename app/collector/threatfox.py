@@ -1,4 +1,3 @@
-
 import ipaddress
 import os
 
@@ -13,45 +12,28 @@ def fetch_threatfox_indicators():
 
     url = "https://threatfox-api.abuse.ch/api/v1/"
 
-    payload = {
-        "query": "get_iocs",
-        "days": 1
-    }
+    payload = {"query": "get_iocs", "days": 1}
 
-    headers = {
-        "Content-Type": "application/json",
-        "Auth-Key": api_key
-    }
+    headers = {"Content-Type": "application/json", "Auth-Key": api_key}
 
     # Fetch indicators from ThreatFox
     try:
-        response = requests.post(
-            url,
-            json=payload,
-            headers=headers,
-            timeout=15
-        )
+        response = requests.post(url, json=payload, headers=headers, timeout=15)
         response.raise_for_status()
         data = response.json()
 
     except requests.exceptions.RequestException as e:
-        raise RuntimeError(
-            f"Error fetching data from ThreatFox: {e}"
-        ) from e
+        raise RuntimeError(f"Error fetching data from ThreatFox: {e}") from e
 
     except ValueError as e:
-        raise RuntimeError(
-            "ThreatFox returned invalid JSON"
-        ) from e
+        raise RuntimeError("ThreatFox returned invalid JSON") from e
 
     # Validate API response
     if not isinstance(data, dict):
         raise TypeError("Unexpected ThreatFox response format")
 
     if data.get("query_status") != "ok":
-        raise RuntimeError(
-            f"ThreatFox query failed: {data.get('query_status')}"
-        )
+        raise RuntimeError(f"ThreatFox query failed: {data.get('query_status')}")
 
     if not isinstance(data.get("data"), list):
         raise TypeError("ThreatFox returned unexpected data format")
@@ -60,7 +42,6 @@ def fetch_threatfox_indicators():
 
     # Process only IP:port indicators
     for item in data["data"]:
-
         if not isinstance(item, dict):
             continue
 
@@ -96,14 +77,16 @@ def fetch_threatfox_indicators():
             ):
                 continue
 
-            indicators.append({
-                "ip": str(ip),
-                "port": port,
-                "source": "threatfox",
-                "confidence": confidence,
-                "threat_type": item.get("threat_type"),
-                "first_seen": item.get("first_seen")
-            })
+            indicators.append(
+                {
+                    "ip": str(ip),
+                    "port": port,
+                    "source": "threatfox",
+                    "confidence": confidence,
+                    "threat_type": item.get("threat_type"),
+                    "first_seen": item.get("first_seen"),
+                }
+            )
 
         except (ValueError, TypeError):
             print(f"Skipping invalid indicator: {ip_port}")

@@ -17,9 +17,7 @@ from app.collector.validator import is_valid_public_ip
 EXCLUDED_IPS = {"168.63.129.16"}
 
 
-def indicators_from_honeypot_flows(
-    flows, honeypot_namespace="honeypot", confidence=85
-):
+def indicators_from_honeypot_flows(flows, honeypot_namespace="honeypot", confidence=85):
     """Build indicators from external IPs that connected into the honeypot.
 
     Args:

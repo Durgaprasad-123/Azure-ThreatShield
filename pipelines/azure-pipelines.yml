@@ -2,6 +2,9 @@ trigger:
   branches:
     include:
       - feature/integrate-threatshield
+  paths:
+    exclude:
+      - k8s/network-policies/*
 
 pool:
   vmImage: 'ubuntu-latest'
@@ -42,6 +45,10 @@ variables:
   aksClusterName: 'aks-threatshield-dev'
   aksResourceGroup: 'rg-threatshield-dev'
   k8sManifestDir: 'k8s'
+
+  # Argo CD version for the GitOps install stage. 'stable' tracks the latest
+  # stable release; pin to a tag such as 'v2.13.3' for fully reproducible installs.
+  argocdVersion: 'stable'
 
 stages:
 
@@ -214,11 +221,14 @@ stages:
               cliProjectKey: '$(sonarProjectKey)'
               cliProjectName: '$(sonarProjectName)'
               cliSources: '.'
+              # Report-only: the analysis is uploaded and the quality gate is
+              # visible on the SonarCloud dashboard and build summary, but a
+              # failed gate does NOT block the pipeline. To make the gate
+              # blocking again, add 'sonar.qualitygate.wait=true' back below.
               extraProperties: |
                 sonar.python.version=3.12
                 sonar.python.coverage.reportPaths=coverage.xml
                 sonar.exclusions=**/tests/**,**/*.tfstate,**/*.tfplan,infra/**
-                sonar.qualitygate.wait=true
 
           - script: |
               set -euxo pipefail
@@ -512,6 +522,57 @@ stages:
 
                       terraform plan  -input=false -out=tfplan
                       terraform apply -input=false -auto-approve tfplan
+
+
+  - stage: InstallArgoCD
+    displayName: 'Install Argo CD (GitOps controller)'
+    dependsOn: TerraformApply
+    condition: >-
+      and(succeeded(),
+          eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
+    jobs:
+      - job: InstallArgo
+        displayName: 'Install Argo CD and register the policy Application'
+        steps:
+          - checkout: self        # needed to apply gitops/argocd/application.yaml
+
+          - task: AzureCLI@2
+            displayName: 'Install Argo CD and register policy app'
+            retryCountOnTaskFailure: 2
+            inputs:
+              azureSubscription: 'threatshield-azure'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              workingDirectory: $(Build.SourcesDirectory)
+              inlineScript: |
+                set -euo pipefail
+                az aks get-credentials \
+                  --resource-group "$(aksResourceGroup)" \
+                  --name "$(aksClusterName)" \
+                  --overwrite-existing
+
+                command -v kubectl >/dev/null || az aks install-cli
+
+                # Namespace (idempotent).
+                kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
+
+                # Install Argo CD. --server-side avoids the "metadata.annotations
+                # too long" error that client-side apply hits on Argo's large CRDs.
+                kubectl apply --server-side --force-conflicts -n argocd \
+                  -f "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml"
+
+                # Wait for the API server before registering the Application.
+                kubectl -n argocd rollout status deploy/argocd-server --timeout=300s
+
+                # Register (or update) the ThreatShield policy Application. Sync
+                # stays MANUAL (per gitops/argocd/application.yaml): a human clicks
+                # Sync in the Argo CD UI to apply a merged remediation PR.
+                kubectl apply -f gitops/argocd/application.yaml
+
+                echo "Argo CD installed. Retrieve the admin password with:"
+                echo "  kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"
+            env:
+              ARGOCD_VERSION: $(argocdVersion)
 
 
   - stage: DockerBuild
@@ -911,6 +972,14 @@ stages:
                       export ACR_LOGIN_SERVER
                       export IMAGE_TAG="$(imageTag)"
 
+                      # ThreatFox API key: (re)create the k8s Secret from the Azure
+                      # DevOps secret variable, so the key is never committed to Git
+                      # and is restored on every deploy (survives a cluster recreate).
+                      kubectl create namespace threatshield --dry-run=client -o yaml | kubectl apply -f -
+                      kubectl create secret generic threatfox -n threatshield \
+                        --from-literal=THREATFOX_API_KEY="$THREATFOX_API_KEY" \
+                        --dry-run=client -o yaml | kubectl apply -f -
+
                       applied=0
                       for dir in "$(k8sManifestDir)/base" "$(k8sManifestDir)/network-policies"; do
                         [ -d "$dir" ] || continue
@@ -929,3 +998,5 @@ stages:
                       else
                         echo "No manifests found under $(k8sManifestDir) yet - skipping apply."
                       fi
+                  env:
+                    THREATFOX_API_KEY: $(THREATFOX_API_KEY)

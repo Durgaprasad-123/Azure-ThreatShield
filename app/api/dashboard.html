@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Azure ThreatShield — Live Console</title>
+<style>
+  /* ---- design tokens (dark navy security console, matches the lab site) ---- */
+  :root{
+    --bg:#0b1626; --panel:#101e32; --panel2:#15263f; --line:#22324a;
+    --ink:#e7eefb; --muted:#9fb0c9; --accent:#4f9dff;
+    --crit:#ff6b6b; --high:#ffa94d; --med:#ffd43b; --low:#51cf66;
+    --chip:#1d2f4c;
+    --font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.5}
+  a{color:var(--accent)}
+  .layout{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
+  /* sidebar */
+  aside{background:var(--panel);border-right:1px solid var(--line);padding:20px 14px;position:sticky;top:0;height:100vh}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;margin-bottom:4px}
+  .brand .dot{width:12px;height:12px;border-radius:3px;background:linear-gradient(135deg,var(--accent),#6ee7ff);box-shadow:0 0 12px rgba(79,157,255,.6)}
+  .brand small{display:block;color:var(--muted);font-weight:500;font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-top:2px}
+  nav{margin-top:22px;display:flex;flex-direction:column;gap:4px}
+  nav a{display:flex;justify-content:space-between;align-items:center;padding:9px 11px;border-radius:8px;color:var(--muted);text-decoration:none;font-size:14px;cursor:pointer}
+  nav a:hover{background:var(--panel2);color:var(--ink)}
+  nav a.active{background:var(--panel2);color:var(--ink);box-shadow:inset 2px 0 0 var(--accent)}
+  nav a .badge{background:var(--chip);color:var(--ink);border-radius:999px;font-size:11px;padding:1px 8px;min-width:22px;text-align:center}
+  .side-foot{position:absolute;bottom:16px;left:14px;right:14px;color:var(--muted);font-size:11px}
+  /* main */
+  main{padding:24px 28px 60px;max-width:1100px}
+  .topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+  h1{font-size:22px;margin:0}
+  h2{font-size:16px;margin:30px 0 12px;color:var(--ink)}
+  .tag{font-size:11px;letter-spacing:.05em;text-transform:uppercase;padding:3px 9px;border-radius:999px;font-weight:600}
+  .tag.live{background:rgba(81,207,102,.15);color:#8ce99a;border:1px solid rgba(81,207,102,.4)}
+  .tag.sample{background:rgba(255,212,59,.14);color:#ffe066;border:1px solid rgba(255,212,59,.4)}
+  .sub{color:var(--muted);margin:2px 0 0}
+  /* connection bar */
+  .connbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:16px 0 4px}
+  .connbar input{flex:1;min-width:220px;background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:7px;padding:8px 10px;font-family:var(--mono);font-size:13px}
+  .connbar button{background:var(--accent);color:#00122e;border:0;border-radius:7px;padding:8px 14px;font-weight:600;cursor:pointer;font-size:13px}
+  .connbar button.ghost{background:transparent;color:var(--muted);border:1px solid var(--line)}
+  .connbar .status{font-size:12px;color:var(--muted);white-space:nowrap}
+  /* tiles */
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;margin-top:14px}
+  .tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .tile .n{font-size:30px;font-weight:700;line-height:1}
+  .tile .l{color:var(--muted);font-size:12px;margin-top:8px;text-transform:uppercase;letter-spacing:.05em}
+  .tile .n.crit{color:var(--crit)} .tile .n.ok{color:var(--low)}
+  /* cards / tables */
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600;font-size:11px;letter-spacing:.05em;text-transform:uppercase;background:var(--panel2)}
+  tr:last-child td{border-bottom:0}
+  td.mono,.mono{font-family:var(--mono);font-size:12.5px}
+  .sev{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:12px}
+  .sev::before{content:"";width:9px;height:9px;border-radius:50%}
+  .sev.critical{color:var(--crit)} .sev.critical::before{background:var(--crit)}
+  .sev.high{color:var(--high)} .sev.high::before{background:var(--high)}
+  .sev.medium{color:var(--med)} .sev.medium::before{background:var(--med)}
+  .sev.low{color:var(--low)} .sev.low::before{background:var(--low)}
+  .allow{font-weight:600}.allow.y{color:var(--crit)}.allow.n{color:var(--low)}
+  .riskbar{display:inline-block;height:7px;border-radius:4px;background:linear-gradient(90deg,#51cf66,#ffd43b,#ff6b6b);vertical-align:middle}
+  .view{display:none}.view.active{display:block}
+  .note{background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;padding:12px 14px;color:var(--muted);font-size:13px;margin:14px 0}
+  .pill{font-family:var(--mono);font-size:12px;background:var(--chip);border:1px solid var(--line);border-radius:6px;padding:3px 8px;display:inline-block;margin:3px 6px 3px 0}
+  footer{color:var(--muted);font-size:12px;margin-top:40px;border-top:1px solid var(--line);padding-top:16px}
+  @media(max-width:760px){.layout{grid-template-columns:1fr}aside{position:static;height:auto}}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand"><span class="dot"></span><div>ThreatShield<small>Live Console</small></div></div>
+    <nav id="nav">
+      <a data-view="overview" class="active">Overview</a>
+      <a data-view="indicators">Threat indicators <span class="badge" id="nav-ind">0</span></a>
+      <a data-view="correlations">Correlations <span class="badge" id="nav-cor">0</span></a>
+      <a data-view="remediation">Remediation <span class="badge" id="nav-rem">0</span></a>
+    </nav>
+    <div class="side-foot">Honeypot → correlation → human-approved egress blocklist (Cilium / GitOps).</div>
+  </aside>
+
+  <main>
+    <div class="topbar">
+      <h1>Threat overview</h1>
+      <span class="tag" id="mode">…</span>
+    </div>
+    <p class="sub">From threat intelligence to an enforced, reviewed decision — on your AKS cluster.</p>
+
+    <div class="connbar">
+      <span class="status">API base</span>
+      <input id="api" placeholder="same origin (leave blank) or https://your-threatshield.example.com">
+      <button id="connect">Connect</button>
+      <button id="sampleBtn" class="ghost">Load sample</button>
+      <span class="status" id="conn">not connected</span>
+    </div>
+
+    <!-- OVERVIEW -->
+    <section class="view active" data-view="overview">
+      <div class="tiles">
+        <div class="tile"><div class="n" id="t-total">0</div><div class="l">Indicators</div></div>
+        <div class="tile"><div class="n crit" id="t-crit">0</div><div class="l">Critical / High</div></div>
+        <div class="tile"><div class="n" id="t-cor">0</div><div class="l">Workload hits</div></div>
+        <div class="tile"><div class="n" id="t-rem">0</div><div class="l">Proposed blocks</div></div>
+      </div>
+      <h2>Highest-risk indicators</h2>
+      <div class="card"><table><thead><tr><th>IP</th><th>Type</th><th>Risk</th><th>Severity</th></tr></thead><tbody id="ov-top"></tbody></table></div>
+      <div class="note" id="ov-note"></div>
+    </section>
+
+    <!-- INDICATORS -->
+    <section class="view" data-view="indicators">
+      <h2>Threat indicators <span class="sub">— scored from ThreatFox</span></h2>
+      <div class="card"><table>
+        <thead><tr><th>IP</th><th>Port</th><th>Type</th><th>Conf.</th><th>Risk</th><th>Severity</th><th>First seen</th></tr></thead>
+        <tbody id="tb-ind"></tbody></table></div>
+    </section>
+
+    <!-- CORRELATIONS -->
+    <section class="view" data-view="correlations">
+      <h2>Workload correlations <span class="sub">— indicators matched against observed flows</span></h2>
+      <div class="card"><table>
+        <thead><tr><th>IP</th><th>Workload</th><th>Namespace</th><th>Flows</th><th>Traffic allowed</th><th>Workload risk</th></tr></thead>
+        <tbody id="tb-cor"></tbody></table></div>
+      <div class="note">“Traffic allowed = yes” means a workload actually reached a flagged IP and policy let it through — the cases that most need remediation.</div>
+    </section>
+
+    <!-- REMEDIATION -->
+    <section class="view" data-view="remediation">
+      <h2>Proposed egress blocklist</h2>
+      <div class="note">These /32s are derived from correlated findings. The auto-remediation writes a <span class="mono">CiliumClusterwideNetworkPolicy</span> egress-deny, opens a PR, and a human approves the sync in Argo CD before Cilium enforces it.</div>
+      <div id="rem-list"></div>
+      <h2>CiliumClusterwideNetworkPolicy</h2>
+      <div class="card" style="padding:14px"><pre class="mono" id="rem-yaml" style="margin:0;white-space:pre-wrap;color:var(--ink)"></pre></div>
+    </section>
+
+    <footer>Azure ThreatShield · data shown with its source · <span id="foot-mode"></span></footer>
+  </main>
+</div>
+
+<script>
+// ---------- sample data (shape matches the FastAPI contract) ----------
+const SAMPLE = {
+  indicators: [
+    {ip:"45.147.230.12",port:443,source:"threatfox",confidence:92,threat_type:"botnet_cc",first_seen:"2026-12-05 02:11:00 UTC",risk_score:90.2,severity:"critical"},
+    {ip:"150.129.158.251",port:23,source:"threatfox",confidence:88,threat_type:"c2_server",first_seen:"2026-12-05 19:40:00 UTC",risk_score:84.5,severity:"critical"},
+    {ip:"193.36.119.58",port:8080,source:"threatfox",confidence:76,threat_type:"payload_delivery",first_seen:"2026-12-03 09:02:00 UTC",risk_score:58.7,severity:"high"},
+    {ip:"152.59.63.109",port:445,source:"threatfox",confidence:61,threat_type:"phishing",first_seen:"2026-11-29 14:20:00 UTC",risk_score:31.4,severity:"medium"},
+    {ip:"91.219.236.17",port:53,source:"threatfox",confidence:70,threat_type:"malware_download",first_seen:"2026-12-01 23:55:00 UTC",risk_score:44.1,severity:"medium"}
+  ],
+  correlations: [
+    {ip:"150.129.158.251",workload:"threatshield",namespace:"threatshield",flow_count:4,traffic_allowed:true,workload_risk:84.5,risk_score:84.5,severity:"critical"},
+    {ip:"45.147.230.12",workload:"juice-shop",namespace:"honeypot",flow_count:9,traffic_allowed:false,workload_risk:27.1,risk_score:90.2,severity:"critical"},
+    {ip:"152.59.63.109",workload:"juice-shop",namespace:"honeypot",flow_count:2,traffic_allowed:true,workload_risk:31.4,risk_score:31.4,severity:"medium"}
+  ]
+};
+
+// ---------- helpers ----------
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function sevClass(s){return ["critical","high","medium","low"].includes(s)?s:"low";}
+function riskCell(r){const w=Math.max(4,Math.round((Number(r)||0)*0.7));return `<span class="riskbar" style="width:${w}px"></span> <span class="mono">${(Number(r)||0).toFixed(1)}</span>`;}
+
+let STATE={live:false,indicators:[],correlations:[]};
+
+function render(){
+  const ind=[...STATE.indicators].sort((a,b)=>(b.risk_score||0)-(a.risk_score||0));
+  const cor=STATE.correlations||[];
+  // cidrs from correlated findings
+  const cidrs=[...new Set(cor.map(c=>c.ip).filter(Boolean).map(ip=>ip.includes(":")?ip+"/128":ip+"/32"))].sort();
+
+  // badges / mode
+  const mode=$("#mode"), fm=$("#foot-mode");
+  if(STATE.live){mode.className="tag live";mode.textContent="LIVE";fm.textContent="Live from the ThreatShield API.";}
+  else{mode.className="tag sample";mode.textContent="SAMPLE DATA";fm.textContent="Sample data — not connected to a cluster.";}
+
+  $("#nav-ind").textContent=ind.length; $("#nav-cor").textContent=cor.length; $("#nav-rem").textContent=cidrs.length;
+  $("#t-total").textContent=ind.length;
+  $("#t-crit").textContent=ind.filter(i=>["critical","high"].includes(i.severity)).length;
+  $("#t-cor").textContent=cor.length;
+  $("#t-rem").textContent=cidrs.length;
+
+  $("#ov-top").innerHTML=ind.slice(0,5).map(i=>`<tr>
+    <td class="mono">${esc(i.ip)}</td><td>${esc(i.threat_type)}</td><td>${riskCell(i.risk_score)}</td>
+    <td><span class="sev ${sevClass(i.severity)}">${esc(i.severity)}</span></td></tr>`).join("")||emptyRow(4);
+  $("#ov-note").textContent = STATE.live
+    ? "Connected. Figures update each time you reconnect."
+    : "Showing bundled sample data. Serve this page from your ThreatShield API (same origin) to go live.";
+
+  $("#tb-ind").innerHTML=ind.map(i=>`<tr>
+    <td class="mono">${esc(i.ip)}</td><td class="mono">${esc(i.port)}</td><td>${esc(i.threat_type)}</td>
+    <td class="mono">${esc(i.confidence)}</td><td>${riskCell(i.risk_score)}</td>
+    <td><span class="sev ${sevClass(i.severity)}">${esc(i.severity)}</span></td>
+    <td class="mono">${esc(i.first_seen)}</td></tr>`).join("")||emptyRow(7);
+
+  $("#tb-cor").innerHTML=cor.map(c=>`<tr>
+    <td class="mono">${esc(c.ip)}</td><td>${esc(c.workload)}</td><td>${esc(c.namespace)}</td>
+    <td class="mono">${esc(c.flow_count)}</td>
+    <td class="allow ${c.traffic_allowed?'y':'n'}">${c.traffic_allowed?'YES ⚠':'no (blocked)'}</td>
+    <td>${riskCell(c.workload_risk)}</td></tr>`).join("")||emptyRow(6);
+
+  $("#rem-list").innerHTML = cidrs.length? cidrs.map(c=>`<span class="pill">${esc(c)}</span>`).join("") : '<p class="sub">No correlated findings to block.</p>';
+  $("#rem-yaml").textContent = yaml(cidrs);
+}
+function emptyRow(n){return `<tr><td colspan="${n}" class="sub" style="padding:18px;text-align:center">No data</td></tr>`;}
+function yaml(cidrs){
+  const body=cidrs.length?cidrs.map(c=>"    - "+c).join("\n"):"    []";
+  return `apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: threat-egress-blocklist
+  labels:
+    app.kubernetes.io/managed-by: threatshield-auto-remediation
+spec:
+  endpointSelector: {}
+  egressDeny:
+  - toCIDR:
+${body}`;
+}
+
+// ---------- data loading ----------
+function useSample(){STATE={live:false,indicators:SAMPLE.indicators,correlations:SAMPLE.correlations};$("#conn").textContent="showing sample data";render();}
+
+async function connect(base){
+  base=(base||"").replace(/\/+$/,"");
+  const url=p=>base?base+p:p;               // blank base = same origin (relative)
+  $("#conn").textContent="connecting…";
+  try{
+    const h=await fetch(url("/health"),{headers:{accept:"application/json"}});
+    if(!h.ok) throw new Error("health "+h.status);
+    const [si,sc]=await Promise.all([
+      fetch(url("/indicators/scored")).then(r=>r.ok?r.json():Promise.reject(r.status)),
+      fetch(url("/indicators/correlated")).then(r=>r.ok?r.json():Promise.reject(r.status))
+    ]);
+    STATE={live:true,
+      indicators:si.indicators||si||[],
+      correlations:sc.correlated||sc.indicators||sc||[]};
+    $("#conn").textContent="● live";$("#conn").style.color="#8ce99a";
+    try{localStorage.setItem("ts_api",base);}catch(e){}
+    render();
+  }catch(err){
+    $("#conn").textContent="couldn't reach API — showing sample";$("#conn").style.color="";
+    useSample();
+  }
+}
+
+// ---------- nav ----------
+$$("#nav a").forEach(a=>a.addEventListener("click",()=>{
+  $$("#nav a").forEach(x=>x.classList.remove("active"));a.classList.add("active");
+  const v=a.dataset.view;$$(".view").forEach(s=>s.classList.toggle("active",s.dataset.view===v));
+}));
+$("#connect").addEventListener("click",()=>connect($("#api").value));
+$("#sampleBtn").addEventListener("click",useSample);
+
+// ---------- boot: try same-origin live, fall back to sample ----------
+(function(){
+  let saved="";try{saved=localStorage.getItem("ts_api")||"";}catch(e){}
+  $("#api").value=saved;
+  connect(saved);   // blank = same origin; if served by the API this goes live
+})();
+</script>
+</body>
+</html>

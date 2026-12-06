@@ -5,8 +5,10 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: threatshield-auto-remediation
 spec:
+  enableDefaultDeny:
+    egress: false
+    ingress: false
   endpointSelector: {}
   egressDeny:
   - toCIDR:
-    - 150.129.158.251/32
-    - 152.59.63.109/32
+    - 193.176.31.216/32
