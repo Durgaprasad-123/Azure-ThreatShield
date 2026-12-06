@@ -43,6 +43,10 @@ variables:
   aksResourceGroup: 'rg-threatshield-dev'
   k8sManifestDir: 'k8s'
 
+  # Argo CD version for the GitOps install stage. 'stable' tracks the latest
+  # stable release; pin to a tag such as 'v2.13.3' for fully reproducible installs.
+  argocdVersion: 'stable'
+
 stages:
 
   - stage: Validation
@@ -515,6 +519,57 @@ stages:
 
                       terraform plan  -input=false -out=tfplan
                       terraform apply -input=false -auto-approve tfplan
+
+
+  - stage: InstallArgoCD
+    displayName: 'Install Argo CD (GitOps controller)'
+    dependsOn: TerraformApply
+    condition: >-
+      and(succeeded(),
+          eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
+    jobs:
+      - job: InstallArgo
+        displayName: 'Install Argo CD and register the policy Application'
+        steps:
+          - checkout: self        # needed to apply gitops/argocd/application.yaml
+
+          - task: AzureCLI@2
+            displayName: 'Install Argo CD and register policy app'
+            retryCountOnTaskFailure: 2
+            inputs:
+              azureSubscription: 'threatshield-azure'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              workingDirectory: $(Build.SourcesDirectory)
+              inlineScript: |
+                set -euo pipefail
+                az aks get-credentials \
+                  --resource-group "$(aksResourceGroup)" \
+                  --name "$(aksClusterName)" \
+                  --overwrite-existing
+
+                command -v kubectl >/dev/null || az aks install-cli
+
+                # Namespace (idempotent).
+                kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
+
+                # Install Argo CD. --server-side avoids the "metadata.annotations
+                # too long" error that client-side apply hits on Argo's large CRDs.
+                kubectl apply --server-side --force-conflicts -n argocd \
+                  -f "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml"
+
+                # Wait for the API server before registering the Application.
+                kubectl -n argocd rollout status deploy/argocd-server --timeout=300s
+
+                # Register (or update) the ThreatShield policy Application. Sync
+                # stays MANUAL (per gitops/argocd/application.yaml): a human clicks
+                # Sync in the Argo CD UI to apply a merged remediation PR.
+                kubectl apply -f gitops/argocd/application.yaml
+
+                echo "Argo CD installed. Retrieve the admin password with:"
+                echo "  kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"
+            env:
+              ARGOCD_VERSION: $(argocdVersion)
 
 
   - stage: DockerBuild
