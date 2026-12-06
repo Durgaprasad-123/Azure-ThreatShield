@@ -17,8 +17,8 @@ job.
 
 # How much observed traffic evidence weighs on the indicator's own risk.
 VERDICT_MULTIPLIER = {
-    "FORWARDED": 1.0,   # connection was allowed -> full risk
-    "DROPPED": 0.3,     # blocked by policy -> much lower, defence worked
+    "FORWARDED": 1.0,  # connection was allowed -> full risk
+    "DROPPED": 0.3,  # blocked by policy -> much lower, defence worked
 }
 DEFAULT_MULTIPLIER = 0.5
 

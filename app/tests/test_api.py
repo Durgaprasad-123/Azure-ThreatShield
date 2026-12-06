@@ -3,6 +3,7 @@
 fetch_threatfox_indicators is patched at its import site in app.api.main,
 so no network call is made; the route logic itself is exercised end to end.
 """
+
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -14,12 +15,22 @@ client = TestClient(app)
 # Indicators carry every key the downstream helpers need
 # (remove_duplicates requires ip/port/source/threat_type).
 SAMPLE = [
-    {"ip": "1.2.3.4", "port": 443, "source": "threatfox",
-     "threat_type": "botnet_cc", "confidence": 90,
-     "first_seen": "2026-12-01 00:00:00 UTC"},
-    {"ip": "5.6.7.8", "port": 80, "source": "threatfox",
-     "threat_type": "phishing", "confidence": 70,
-     "first_seen": "2026-12-01 00:00:00 UTC"},
+    {
+        "ip": "1.2.3.4",
+        "port": 443,
+        "source": "threatfox",
+        "threat_type": "botnet_cc",
+        "confidence": 90,
+        "first_seen": "2026-12-01 00:00:00 UTC",
+    },
+    {
+        "ip": "5.6.7.8",
+        "port": 80,
+        "source": "threatfox",
+        "threat_type": "phishing",
+        "confidence": 70,
+        "first_seen": "2026-12-01 00:00:00 UTC",
+    },
 ]
 
 TARGET = "app.api.main.fetch_threatfox_indicators"

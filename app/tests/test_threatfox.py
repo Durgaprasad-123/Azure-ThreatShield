@@ -29,44 +29,54 @@ def test_missing_api_key_raises(monkeypatch):
 
 def test_request_exception_becomes_runtimeerror(monkeypatch):
     monkeypatch.setenv("THREATFOX_API_KEY", "key")
-    with patch(
-        "app.collector.threatfox.requests.post",
-        side_effect=requests.exceptions.ConnectionError("down"),
+    with (
+        patch(
+            "app.collector.threatfox.requests.post",
+            side_effect=requests.exceptions.ConnectionError("down"),
+        ),
+        pytest.raises(RuntimeError),
     ):
-        with pytest.raises(RuntimeError):
-            threatfox.fetch_threatfox_indicators()
+        threatfox.fetch_threatfox_indicators()
 
 
 def test_invalid_json_becomes_runtimeerror(monkeypatch):
     monkeypatch.setenv("THREATFOX_API_KEY", "key")
     resp = _response(json_exc=ValueError("bad json"))
-    with patch("app.collector.threatfox.requests.post", return_value=resp):
-        with pytest.raises(RuntimeError):
-            threatfox.fetch_threatfox_indicators()
+    with (
+        patch("app.collector.threatfox.requests.post", return_value=resp),
+        pytest.raises(RuntimeError),
+    ):
+        threatfox.fetch_threatfox_indicators()
 
 
 def test_non_dict_response_raises_typeerror(monkeypatch):
     monkeypatch.setenv("THREATFOX_API_KEY", "key")
     resp = _response(json_data=["not", "a", "dict"])
-    with patch("app.collector.threatfox.requests.post", return_value=resp):
-        with pytest.raises(TypeError):
-            threatfox.fetch_threatfox_indicators()
+    with (
+        patch("app.collector.threatfox.requests.post", return_value=resp),
+        pytest.raises(TypeError),
+    ):
+        threatfox.fetch_threatfox_indicators()
 
 
 def test_query_status_not_ok_raises_runtimeerror(monkeypatch):
     monkeypatch.setenv("THREATFOX_API_KEY", "key")
     resp = _response(json_data={"query_status": "error"})
-    with patch("app.collector.threatfox.requests.post", return_value=resp):
-        with pytest.raises(RuntimeError):
-            threatfox.fetch_threatfox_indicators()
+    with (
+        patch("app.collector.threatfox.requests.post", return_value=resp),
+        pytest.raises(RuntimeError),
+    ):
+        threatfox.fetch_threatfox_indicators()
 
 
 def test_data_not_list_raises_typeerror(monkeypatch):
     monkeypatch.setenv("THREATFOX_API_KEY", "key")
     resp = _response(json_data={"query_status": "ok", "data": {"x": 1}})
-    with patch("app.collector.threatfox.requests.post", return_value=resp):
-        with pytest.raises(TypeError):
-            threatfox.fetch_threatfox_indicators()
+    with (
+        patch("app.collector.threatfox.requests.post", return_value=resp),
+        pytest.raises(TypeError),
+    ):
+        threatfox.fetch_threatfox_indicators()
 
 
 def test_valid_and_filtered_indicators(monkeypatch):

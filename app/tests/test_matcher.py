@@ -34,7 +34,7 @@ def test_allowed_traffic_keeps_full_risk():
     hits = match_flows(indicators, flows)
     assert len(hits) == 1
     assert hits[0]["traffic_allowed"] is True
-    assert hits[0]["workload_risk"] == 90.0          # 90 * 1.0
+    assert hits[0]["workload_risk"] == 90.0  # 90 * 1.0
     assert hits[0]["workload"] == "threatshield"
 
 
@@ -43,7 +43,7 @@ def test_blocked_traffic_is_scaled_down():
     flows = [_flow("10.244.2.9", "198.51.100.25", "DROPPED", workload="juice-shop")]
     hits = match_flows(indicators, flows)
     assert hits[0]["traffic_allowed"] is False
-    assert hits[0]["workload_risk"] == 27.0          # 90 * 0.3
+    assert hits[0]["workload_risk"] == 27.0  # 90 * 0.3
 
 
 def test_allowed_outranks_blocked_for_same_base_risk():

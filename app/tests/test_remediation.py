@@ -4,14 +4,16 @@ from app.remediation.blocklist import build_blocklist_policy, cidrs_from_finding
 def test_cidrs_dedupes_and_adds_prefix():
     findings = [
         {"ip": "45.33.32.156"},
-        {"ip": "45.33.32.156"},   # duplicate
+        {"ip": "45.33.32.156"},  # duplicate
         {"ip": "150.129.158.251"},
     ]
     assert cidrs_from_findings(findings) == ["150.129.158.251/32", "45.33.32.156/32"]
 
 
 def test_cidrs_skips_bad_ip():
-    assert cidrs_from_findings([{"ip": "not-an-ip"}, {"ip": "8.8.8.8"}]) == ["8.8.8.8/32"]
+    assert cidrs_from_findings([{"ip": "not-an-ip"}, {"ip": "8.8.8.8"}]) == [
+        "8.8.8.8/32"
+    ]
 
 
 def test_cidrs_empty():

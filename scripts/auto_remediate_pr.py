@@ -50,9 +50,17 @@ def open_pr(cidrs):
     _run(["git", "add", MANIFEST_PATH])
     _run(["git", "commit", "-m", f"Auto-remediation: block {len(cidrs)} flagged IP(s)"])
     _run(["git", "push", "-u", "origin", branch])
-    _run(["gh", "pr", "create", "--title",
-          f"Auto-remediation: block {len(cidrs)} flagged IP(s)",
-          "--body", body])
+    _run(
+        [
+            "gh",
+            "pr",
+            "create",
+            "--title",
+            f"Auto-remediation: block {len(cidrs)} flagged IP(s)",
+            "--body",
+            body,
+        ]
+    )
 
 
 def main():
@@ -82,7 +90,9 @@ def main():
         open_pr(cidrs)
     else:
         print("\nTo open the PR:")
-        print(f"  python -m scripts.auto_remediate_pr {paths[0] if paths else '-'} --open-pr")
+        print(
+            f"  python -m scripts.auto_remediate_pr {paths[0] if paths else '-'} --open-pr"
+        )
 
 
 if __name__ == "__main__":
