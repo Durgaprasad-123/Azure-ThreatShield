@@ -11,5 +11,4 @@ spec:
   endpointSelector: {}
   egressDeny:
   - toCIDR:
-    - 150.129.158.251/32
-    - 185.220.100.241/32
+    - 193.176.31.216/32
