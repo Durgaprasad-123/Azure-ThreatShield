@@ -1,21 +1,3 @@
-"""Correlate scored threat indicators against observed network flows.
-
-A bare indicator risk score says "this IP is dangerous in general". Correlation
-answers the question that actually matters operationally: "did any of my
-workloads talk to it, and was that traffic allowed or blocked?"
-
-The matching logic is pure and fully testable with synthetic flows (see
-synthetic_flows.py). Only the *source* of real flows (Cilium Hubble) is still
-to be wired in; the join below does not change when that happens.
-
-Each correlation hit carries a WORKLOAD-SPECIFIC risk: the indicator's own
-risk score scaled by traffic evidence. Traffic that was allowed through
-(FORWARDED) keeps full weight; traffic that policy blocked (DROPPED) is scaled
-down, because a blocked connection to a bad IP means your NetworkPolicy did its
-job.
-"""
-
-# How much observed traffic evidence weighs on the indicator's own risk.
 VERDICT_MULTIPLIER = {
     "FORWARDED": 1.0,  # connection was allowed -> full risk
     "DROPPED": 0.3,  # blocked by policy -> much lower, defence worked
@@ -24,25 +6,10 @@ DEFAULT_MULTIPLIER = 0.5
 
 
 def match_flows(indicators: list, flows: list) -> list:
-    """Correlate scored indicators with observed flows.
-
-    Args:
-        indicators: scored indicators (each should have 'ip' and 'risk_score';
-            run correlation.risk_score.score_indicators first).
-        flows: observed network flows (see synthetic_flows.get_synthetic_flows).
-
-    Returns:
-        One hit per (indicator IP, workload, namespace) seen in traffic,
-        enriched with the workload, flow count, whether any flow was allowed,
-        and a workload-specific risk. Sorted highest workload_risk first.
-    """
     by_ip = {i["ip"]: i for i in indicators if "ip" in i}
     accumulators = {}
 
     for flow in flows:
-        # An indicator IP is always a public peer, never a pod, so check both
-        # ends: whichever end matches an indicator is the malicious peer, and
-        # the other end identifies the workload involved.
         for peer_ip, workload_side in (
             (flow.get("dst_ip"), "src"),
             (flow.get("src_ip"), "dst"),
