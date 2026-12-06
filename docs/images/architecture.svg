@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="730" viewBox="0 0 1600 730" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <style>
+      .ink{fill:#e7eefb}.muted{fill:#9fb0c9}.faint{fill:#6b86ad}
+      .ttl{font-weight:700}
+    </style>
+  </defs>
+
+  <!-- background -->
+  <rect width="1600" height="730" fill="#0b1626"/>
+
+  <!-- title -->
+  <text x="40" y="52" class="ink ttl" font-size="30">Azure ThreatShield <tspan fill="#4f9dff">— Architecture</tspan></text>
+  <text x="40" y="82" class="muted" font-size="15">Honeypot-driven detection → human-approved GitOps remediation → eBPF enforcement on AKS</text>
+
+  <!-- cluster frame -->
+  <rect x="28" y="108" width="1544" height="452" rx="16" fill="none" stroke="#2b4061" stroke-width="1.5" stroke-dasharray="7 6"/>
+  <text x="48" y="132" class="faint" font-size="13" letter-spacing="0.5">AZURE KUBERNETES SERVICE (AKS)  ·  Azure CNI powered by Cilium / eBPF</text>
+
+  <!-- ===================== COLUMN 1 : DETECT ===================== -->
+  <g>
+    <rect x="48" y="152" width="343" height="388" rx="12" fill="#15263f" stroke="#223150"/>
+    <rect x="48" y="152" width="343" height="40" rx="12" fill="#4f9dff"/>
+    <text x="219" y="178" text-anchor="middle" fill="#061325" font-size="15" class="ttl">1 · DETECT</text>
+
+    <!-- slot a -->
+    <rect x="62" y="210" width="315" height="68" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="62" y="210" width="4" height="68" fill="#4f9dff"/>
+    <text x="80" y="238" class="ink ttl" font-size="15">Internet attacker</text>
+    <text x="80" y="259" class="muted" font-size="12.5">hits the public honeypot</text>
+    <!-- slot b -->
+    <rect x="62" y="288" width="315" height="68" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="62" y="288" width="4" height="68" fill="#4f9dff"/>
+    <text x="80" y="316" class="ink ttl" font-size="15">OWASP Juice Shop</text>
+    <text x="80" y="337" class="muted" font-size="12.5">honeypot ns · intentionally vulnerable</text>
+    <!-- slot c -->
+    <rect x="62" y="366" width="315" height="68" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="62" y="366" width="4" height="68" fill="#4f9dff"/>
+    <text x="80" y="394" class="ink ttl" font-size="15">Cilium Hubble</text>
+    <text x="80" y="415" class="muted" font-size="12.5">captures every network flow</text>
+  </g>
+
+  <!-- ===================== COLUMN 2 : ANALYZE ===================== -->
+  <g>
+    <rect x="435" y="152" width="343" height="388" rx="12" fill="#15263f" stroke="#223150"/>
+    <rect x="435" y="152" width="343" height="40" rx="12" fill="#22d3ee"/>
+    <text x="606" y="178" text-anchor="middle" fill="#061325" font-size="15" class="ttl">2 · ANALYZE</text>
+
+    <rect x="449" y="206" width="315" height="66" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="449" y="206" width="4" height="66" fill="#22d3ee"/>
+    <text x="467" y="232" class="ink ttl" font-size="15">honeypot_intel</text>
+    <text x="467" y="252" class="muted" font-size="12.5">external IPs → indicators</text>
+
+    <rect x="449" y="282" width="315" height="66" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="449" y="282" width="4" height="66" fill="#22d3ee"/>
+    <text x="467" y="308" class="ink ttl" font-size="15">ThreatFox enrichment</text>
+    <text x="467" y="328" class="muted" font-size="12.5">live threat intelligence</text>
+
+    <rect x="449" y="358" width="315" height="66" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="449" y="358" width="4" height="66" fill="#22d3ee"/>
+    <text x="467" y="384" class="ink ttl" font-size="15">Risk scoring</text>
+    <text x="467" y="404" class="muted" font-size="12.5">confidence × type × recency</text>
+
+    <rect x="449" y="434" width="315" height="66" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="449" y="434" width="4" height="66" fill="#22d3ee"/>
+    <text x="467" y="460" class="ink ttl" font-size="15">Correlation</text>
+    <text x="467" y="480" class="muted" font-size="12.5">matcher vs workload flows</text>
+  </g>
+
+  <!-- ===================== COLUMN 3 : DECIDE (GitOps) ===================== -->
+  <g>
+    <rect x="822" y="152" width="343" height="388" rx="12" fill="#15263f" stroke="#223150"/>
+    <rect x="822" y="152" width="343" height="40" rx="12" fill="#ffb057"/>
+    <text x="993" y="178" text-anchor="middle" fill="#2a1800" font-size="15" class="ttl">3 · DECIDE  (GitOps)</text>
+
+    <rect x="836" y="210" width="315" height="68" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="836" y="210" width="4" height="68" fill="#ffb057"/>
+    <text x="854" y="238" class="ink ttl" font-size="15">auto_remediate_pr.py</text>
+    <text x="854" y="259" class="muted" font-size="12.5">generates Cilium blocklist</text>
+
+    <rect x="836" y="288" width="315" height="68" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="836" y="288" width="4" height="68" fill="#ffb057"/>
+    <text x="854" y="316" class="ink ttl" font-size="15">GitHub Pull Request</text>
+    <text x="854" y="337" class="muted" font-size="12.5">human reviews + merges</text>
+
+    <rect x="836" y="366" width="315" height="68" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="836" y="366" width="4" height="68" fill="#ffb057"/>
+    <text x="854" y="394" class="ink ttl" font-size="15">Argo CD — manual Sync</text>
+    <text x="854" y="415" class="muted" font-size="12.5">the governance gate</text>
+  </g>
+
+  <!-- ===================== COLUMN 4 : ENFORCE ===================== -->
+  <g>
+    <rect x="1209" y="152" width="343" height="388" rx="12" fill="#15263f" stroke="#223150"/>
+    <rect x="1209" y="152" width="343" height="40" rx="12" fill="#ff6b6b"/>
+    <text x="1380" y="178" text-anchor="middle" fill="#2a0909" font-size="15" class="ttl">4 · ENFORCE</text>
+
+    <rect x="1223" y="210" width="315" height="68" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="1223" y="210" width="4" height="68" fill="#ff6b6b"/>
+    <text x="1241" y="235" class="ink ttl" font-size="14.5">CiliumClusterwideNetworkPolicy</text>
+    <text x="1241" y="256" class="muted" font-size="12.5">egress deny-list · enableDefaultDeny:false</text>
+
+    <rect x="1223" y="288" width="315" height="68" rx="9" fill="#101e32" stroke="#223150"/>
+    <rect x="1223" y="288" width="4" height="68" fill="#ff6b6b"/>
+    <text x="1241" y="316" class="ink ttl" font-size="15">Cilium eBPF</text>
+    <text x="1241" y="337" class="muted" font-size="12.5">blocks the IP cluster-wide</text>
+
+    <rect x="1223" y="366" width="315" height="68" rx="9" fill="#101e32" stroke="#51cf66"/>
+    <rect x="1223" y="366" width="4" height="68" fill="#51cf66"/>
+    <text x="1241" y="394" fill="#8ce99a" font-size="15" class="ttl">Threat neutralized</text>
+    <text x="1241" y="415" class="muted" font-size="12.5">DNS &amp; workloads unaffected</text>
+  </g>
+
+  <!-- arrows between columns -->
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#7f9bc4"/>
+    </marker>
+  </defs>
+  <line x1="395" y1="346" x2="429" y2="346" stroke="#7f9bc4" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <line x1="782" y1="346" x2="816" y2="346" stroke="#7f9bc4" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <line x1="1169" y1="346" x2="1203" y2="346" stroke="#7f9bc4" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <!-- ===================== DEVSECOPS PIPELINE BAND ===================== -->
+  <rect x="28" y="584" width="1544" height="86" rx="14" fill="#101e32" stroke="#223150"/>
+  <text x="48" y="614" class="ink ttl" font-size="15">DevSecOps CI/CD  ·  Azure DevOps Pipeline</text>
+  <text x="48" y="614" class="faint" font-size="12.5"><tspan x="430" dy="0">security built into every build</tspan></text>
+  <text x="48" y="648" class="muted" font-size="13.5" letter-spacing="0.2">Gitleaks  ›  pip-audit  ›  SonarCloud  ›  Trivy  ›  Checkov  ›  OPA / Conftest  ›  OWASP ZAP  ›  Syft SBOM  ›  cosign sign + verify  ›  Terraform  ›  Deploy</text>
+
+  <!-- footer -->
+  <text x="40" y="708" class="faint" font-size="12.5">Detect → Analyze → Decide (GitOps) → Enforce   ·   Live dashboard observes indicators, correlations &amp; enforcement in real time</text>
+</svg>
