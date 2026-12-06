@@ -929,3 +929,4 @@ stages:
                       else
                         echo "No manifests found under $(k8sManifestDir) yet - skipping apply."
                       fi
+                      
