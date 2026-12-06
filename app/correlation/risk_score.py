@@ -1,15 +1,3 @@
-"""Risk scoring for threat indicators.
-
-Each indicator is scored on its own (no cluster data needed) by combining
-three signals into a single 0-100 risk score:
-
-    risk = confidence_factor * threat_type_factor * recency_factor
-
-Signals are multiplied, not added: any weak signal (stale date, low
-confidence) drags the score down, so a weeks-old low-confidence hit never
-ranks as critical.
-"""
-
 from datetime import UTC, datetime
 
 # Tune these weights as you learn which threat types matter most to you.
@@ -20,10 +8,7 @@ THREAT_TYPE_WEIGHTS = {
     "malware_download": 0.8,
     "phishing": 0.6,
 }
-DEFAULT_TYPE_WEIGHT = 0.5  # unknown type -> middle ground, never 0
-
-# ThreatFox first_seen looks like "2026-11-30 12:00:00 UTC".
-# If the real format differs, this is the one line to adjust.
+DEFAULT_TYPE_WEIGHT = 0.5  
 _FIRST_SEEN_FORMAT = "%Y-%m-%d %H:%M:%S %Z"
 
 
