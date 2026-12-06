@@ -969,6 +969,14 @@ stages:
                       export ACR_LOGIN_SERVER
                       export IMAGE_TAG="$(imageTag)"
 
+                      # ThreatFox API key: (re)create the k8s Secret from the Azure
+                      # DevOps secret variable, so the key is never committed to Git
+                      # and is restored on every deploy (survives a cluster recreate).
+                      kubectl create namespace threatshield --dry-run=client -o yaml | kubectl apply -f -
+                      kubectl create secret generic threatfox -n threatshield \
+                        --from-literal=THREATFOX_API_KEY="$THREATFOX_API_KEY" \
+                        --dry-run=client -o yaml | kubectl apply -f -
+
                       applied=0
                       for dir in "$(k8sManifestDir)/base" "$(k8sManifestDir)/network-policies"; do
                         [ -d "$dir" ] || continue
@@ -987,3 +995,5 @@ stages:
                       else
                         echo "No manifests found under $(k8sManifestDir) yet - skipping apply."
                       fi
+                  env:
+                    THREATFOX_API_KEY: $(THREATFOX_API_KEY)
