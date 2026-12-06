@@ -1,24 +1,7 @@
-"""Parse Hubble flow logs into the flow dict the matcher expects.
-
-This replaces synthetic_flows as the real data source once ACNS/Hubble is
-enabled on the cluster. Feed it the output of:
-
-    hubble observe --namespace honeypot --output jsonpb
-
-Each line of that output is one flow. parse_hubble_output turns the whole
-blob into a list of flow dicts shaped exactly like synthetic_flows, so the
-matcher and honeypot_intel consume them unchanged.
-"""
-
 import json
 
 
 def _endpoint_identity(endpoint):
-    """Return (workload, namespace) for a Hubble source/destination endpoint.
-
-    An external peer (your visitor) has no namespace or workload, so it falls
-    back to 'external'.
-    """
     endpoint = endpoint or {}
     namespace = endpoint.get("namespace") or "external"
     workloads = endpoint.get("workloads") or []
@@ -30,7 +13,6 @@ def _endpoint_identity(endpoint):
 
 
 def parse_hubble_flow(obj):
-    """Map one Hubble flow object to our flow dict, or None if it has no IPs."""
     flow = obj.get("flow", obj)  # jsonpb wraps each flow under "flow"
     ip = flow.get("IP") or {}
     src_ip = ip.get("source")
