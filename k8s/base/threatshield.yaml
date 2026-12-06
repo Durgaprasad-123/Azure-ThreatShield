@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: threatshield          # must match the rollout check in the pipeline
+  namespace: threatshield
+  labels:
+    app: threatshield
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: threatshield
+  template:
+    metadata:
+      labels:
+        app: threatshield
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001        # matches USER 10001 in the Dockerfile
+        fsGroup: 10001
+      containers:
+        - name: threatshield
+          # envsubst fills these two at deploy time:
+          image: ${ACR_LOGIN_SERVER}/azure-threatshield:${IMAGE_TAG}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000   # matches EXPOSE 8000 / uvicorn --port 8000
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          # HTTP probe against the app's own /health (shallow — no upstream
+          # calls), so an external (ThreatFox) outage degrades a feature
+          # instead of restart-looping the pod.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: threatshield
+  namespace: threatshield
+  labels:
+    app: threatshield
+spec:
+  # ClusterIP keeps the detection app internal. Switch to LoadBalancer
+  # if you want to reach its API/UI from outside the cluster.
+  type: ClusterIP
+  selector:
+    app: threatshield
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000

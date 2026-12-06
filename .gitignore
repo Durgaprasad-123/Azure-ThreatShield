@@ -21,3 +21,9 @@ crash.log
 # Editor files
 .vscode/
 .idea/
+
+*.tfplan
+
+cosign.key
+
+cosign.key

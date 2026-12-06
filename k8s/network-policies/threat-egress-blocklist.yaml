@@ -1,0 +1,12 @@
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: threat-egress-blocklist
+  labels:
+    app.kubernetes.io/managed-by: threatshield-auto-remediation
+spec:
+  endpointSelector: {}
+  egressDeny:
+  - toCIDR:
+    - 150.129.158.251/32
+    - 152.59.63.109/32

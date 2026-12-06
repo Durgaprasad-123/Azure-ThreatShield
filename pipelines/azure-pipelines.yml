@@ -1,0 +1,931 @@
+trigger:
+  branches:
+    include:
+      - feature/integrate-threatshield
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  PIP_CACHE_DIR: $(Pipeline.Workspace)/.pip-cache
+  PIP_DEFAULT_TIMEOUT: '300'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
+  terraformWorkingDirectory: 'infra/terraform'
+  terraformVersion: '1.15.7'
+
+  tfstateResourceGroup: 'rg-threatshield-tfstate'
+  tfstateStorageAccount: 'stthreatshieldtfstate26'
+  tfstateContainer: 'tfstate'
+  tfstateKey: 'threatshield.tfstate'
+  stateLocation: 'centralindia'
+
+  imageName: 'azure-threatshield'
+  imageTag: '$(Build.BuildId)'
+
+  gitleaksVersion: '8.30.1'
+  syftVersion: '1.45.1'
+  cosignVersion: '2.4.1'
+  conftestVersion: '0.56.0'
+  # cosign v2.x: '--tlog-upload=false' works cleanly here. v3 deprecated it in
+  # favour of a signing-config, which breaks the simple key-pair flow below.
+  # v3-generated keys remain fully compatible with v2 sign/verify.
+
+  sonarServiceConnection: 'SonarQube-Cloud'
+  sonarOrganization: 'azure-threat-shield'
+  sonarProjectKey: 'azure-threat-shield_azure-threatshield'
+  sonarProjectName: 'azure-threatshield'
+
+  juiceShopUpstream: 'bkimminich/juice-shop:latest'
+  juiceShopImage: 'juice-shop'
+
+  aksClusterName: 'aks-threatshield-dev'
+  aksResourceGroup: 'rg-threatshield-dev'
+  k8sManifestDir: 'k8s'
+
+stages:
+
+  - stage: Validation
+    displayName: 'Code Validation'
+    jobs:
+      - job: PythonValidation
+        displayName: 'Validate Python Application'
+        timeoutInMinutes: 25
+        steps:
+          - checkout: self
+            clean: true
+
+          - task: UsePythonVersion@0
+            displayName: 'Set up Python'
+            inputs:
+              versionSpec: '3.12'
+              addToPath: true
+
+          - task: Cache@2
+            displayName: 'Cache pip'
+            inputs:
+              key: 'pip | "$(Agent.OS)" | requirements.txt'
+              restoreKeys: |
+                pip | "$(Agent.OS)"
+              path: $(PIP_CACHE_DIR)
+
+          # Force classic TLS groups. The agent's UsePythonVersion Python links
+          # OpenSSL 3.5, which enables the post-quantum group X25519MLKEM768 by
+          # default; the oversized ClientHello is dropped by a middlebox on the
+          # Azure->Fastly path, giving SSL UNEXPECTED_EOF to pypi.org. Pinning
+          # Groups to x25519 shrinks the handshake. (System curl/apt use the
+          # distro OpenSSL and are unaffected, so only pip steps need this.)
+          - script: |
+              set -euxo pipefail
+              cat > $(Agent.TempDirectory)/openssl-classic.cnf <<'EOF'
+              openssl_conf = openssl_init
+              [openssl_init]
+              ssl_conf = ssl_sect
+              [ssl_sect]
+              system_default = system_default_sect
+              [system_default_sect]
+              Groups = x25519
+              EOF
+              export OPENSSL_CONF=$(Agent.TempDirectory)/openssl-classic.cnf
+
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+              retry python -m pip install --prefer-binary --progress-bar off \
+                --timeout 60 --retries 2 \
+                -r requirements.txt ruff
+              python -m pip check
+              ruff --version
+            displayName: 'Install dependencies'
+            timeoutInMinutes: 15
+            retryCountOnTaskFailure: 2
+            env:
+              PIP_DEFAULT_TIMEOUT: '300'
+
+          - script: |
+              set -e
+              python -m pytest
+            displayName: 'Run Unit Tests'
+
+          - script: |
+              set -e
+              ruff check .
+            displayName: 'Run Ruff Linting'
+
+
+  - stage: SecurityScan
+    displayName: 'Secrets & SCA'
+    dependsOn: Validation
+    condition: succeeded()
+    jobs:
+      - job: SecretsAndSca
+        displayName: 'Gitleaks & pip-audit'
+        timeoutInMinutes: 25
+        steps:
+          - checkout: self
+            clean: true
+            fetchDepth: 0
+
+          - task: UsePythonVersion@0
+            displayName: 'Set up Python'
+            inputs:
+              versionSpec: '3.12'
+              addToPath: true
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo gitleaks.tar.gz \
+                "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+              tar -xzf gitleaks.tar.gz gitleaks
+              sudo mv gitleaks /usr/local/bin/
+              gitleaks version
+              gitleaks git . \
+                --report-format sarif \
+                --report-path $(Common.TestResultsDirectory)/gitleaks.sarif \
+                --redact \
+                --exit-code 1
+            displayName: 'Gitleaks - Secret Scan'
+            retryCountOnTaskFailure: 3
+            env:
+              GITLEAKS_VERSION: $(gitleaksVersion)
+
+          - script: |
+              set -euxo pipefail
+              cat > $(Agent.TempDirectory)/openssl-classic.cnf <<'EOF'
+              openssl_conf = openssl_init
+              [openssl_init]
+              ssl_conf = ssl_sect
+              [ssl_sect]
+              system_default = system_default_sect
+              [system_default_sect]
+              Groups = x25519
+              EOF
+              export OPENSSL_CONF=$(Agent.TempDirectory)/openssl-classic.cnf
+
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+              retry python -m pip install --prefer-binary --timeout 60 --retries 2 pip-audit
+              pip-audit --version
+              pip-audit -r requirements.txt \
+                --format json \
+                --output $(Common.TestResultsDirectory)/pip-audit.json || true
+            displayName: 'pip-audit - SCA'
+            retryCountOnTaskFailure: 3
+            env:
+              PIP_DEFAULT_TIMEOUT: '300'
+
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish security reports'
+            condition: succeededOrFailed()
+            inputs:
+              PathtoPublish: '$(Common.TestResultsDirectory)'
+              ArtifactName: 'security-scan-reports'
+
+
+  - stage: SonarCloud
+    displayName: 'SAST - SonarQube Cloud'
+    dependsOn: Validation
+    condition: succeeded()
+    jobs:
+      - job: SonarScan
+        displayName: 'SonarQube Cloud Analysis'
+        timeoutInMinutes: 25
+        steps:
+          - checkout: self
+            clean: true
+            fetchDepth: 0
+
+          - task: UsePythonVersion@0
+            displayName: 'Set up Python'
+            inputs:
+              versionSpec: '3.12'
+              addToPath: true
+
+          - task: SonarCloudPrepare@4
+            displayName: 'Prepare SonarQube Cloud analysis'
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
+            retryCountOnTaskFailure: 3
+            inputs:
+              SonarCloud: '$(sonarServiceConnection)'
+              organization: '$(sonarOrganization)'
+              scannerMode: 'cli'
+              configMode: 'manual'
+              cliProjectKey: '$(sonarProjectKey)'
+              cliProjectName: '$(sonarProjectName)'
+              cliSources: '.'
+              extraProperties: |
+                sonar.python.version=3.12
+                sonar.python.coverage.reportPaths=coverage.xml
+                sonar.exclusions=**/tests/**,**/*.tfstate,**/*.tfplan,infra/**
+                sonar.qualitygate.wait=true
+
+          - script: |
+              set -euxo pipefail
+              cat > $(Agent.TempDirectory)/openssl-classic.cnf <<'EOF'
+              openssl_conf = openssl_init
+              [openssl_init]
+              ssl_conf = ssl_sect
+              [ssl_sect]
+              system_default = system_default_sect
+              [system_default_sect]
+              Groups = x25519
+              EOF
+              export OPENSSL_CONF=$(Agent.TempDirectory)/openssl-classic.cnf
+
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+              retry python -m pip install --prefer-binary --timeout 60 --retries 2 \
+                -r requirements.txt pytest coverage
+              coverage run -m pytest
+              coverage xml -o coverage.xml
+            displayName: 'Run tests with coverage'
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
+            retryCountOnTaskFailure: 2
+            env:
+              PIP_DEFAULT_TIMEOUT: '300'
+
+          - task: SonarCloudAnalyze@4
+            displayName: 'Run SonarQube Cloud analysis'
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
+            retryCountOnTaskFailure: 3
+
+          - task: SonarCloudPublish@4
+            displayName: 'Publish Quality Gate Result'
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
+            inputs:
+              pollingTimeoutSec: '300'
+
+
+  - stage: Terraform
+    displayName: 'Terraform Validation'
+    dependsOn:
+      - SecurityScan
+      - SonarCloud
+    condition: succeeded()
+    jobs:
+      - job: CheckFormat
+        displayName: 'Check Terraform Formatting and Configuration'
+        steps:
+          - checkout: self
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
+                "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+              unzip -o terraform.zip
+              sudo mv terraform /usr/local/bin/terraform
+              terraform version
+            displayName: 'Install Terraform'
+            retryCountOnTaskFailure: 3
+            env:
+              TERRAFORM_VERSION: $(terraformVersion)
+
+          - script: |
+              set -e
+              terraform fmt -check -recursive -diff
+              terraform init -backend=false -input=false
+              terraform validate
+            displayName: 'Terraform fmt, init, validate'
+            workingDirectory: $(terraformWorkingDirectory)
+
+
+  - stage: IacSecurity
+    displayName: 'Scan Terraform for Security Misconfigurations'
+    dependsOn: Terraform
+    condition: succeeded()
+    jobs:
+      - job: Checkov
+        displayName: 'Scan Terraform with Checkov'
+        steps:
+          - checkout: self
+
+          - task: UsePythonVersion@0
+            displayName: 'Set up Python'
+            inputs:
+              versionSpec: '3.12'
+              addToPath: true
+
+          - script: |
+              set -euxo pipefail
+              cat > $(Agent.TempDirectory)/openssl-classic.cnf <<'EOF'
+              openssl_conf = openssl_init
+              [openssl_init]
+              ssl_conf = ssl_sect
+              [ssl_sect]
+              system_default = system_default_sect
+              [system_default_sect]
+              Groups = x25519
+              EOF
+              export OPENSSL_CONF=$(Agent.TempDirectory)/openssl-classic.cnf
+
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+              retry python -m pip install --timeout 60 --retries 2 checkov==3.4.6
+              checkov --version
+            displayName: 'Install Checkov'
+            retryCountOnTaskFailure: 3
+            env:
+              PIP_DEFAULT_TIMEOUT: '300'
+
+          - script: |
+              set -e
+              checkov \
+                --directory $(terraformWorkingDirectory) \
+                --framework terraform \
+                --output cli \
+                --output junitxml \
+                --output-file-path console,$(Common.TestResultsDirectory) \
+                --soft-fail
+            displayName: 'Run Checkov Scan'
+
+          - task: PublishTestResults@2
+            displayName: 'Publish Checkov Results'
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: 'JUnit'
+              testResultsFiles: '$(Common.TestResultsDirectory)/results_junitxml.xml'
+              testRunTitle: 'Checkov IaC Scan'
+              failTaskOnFailedTests: false
+
+
+  - stage: K8sPolicy
+    displayName: 'OPA Policy Check (Kubernetes manifests)'
+    dependsOn: Validation
+    condition: succeeded()
+    jobs:
+      - job: Conftest
+        displayName: 'conftest - evaluate k8s manifests'
+        steps:
+          - checkout: self
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo conftest.tar.gz \
+                "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz"
+              tar -xzf conftest.tar.gz conftest
+              sudo install -m 0755 conftest /usr/local/bin/conftest
+              conftest --version
+            displayName: 'Install conftest'
+            retryCountOnTaskFailure: 3
+            env:
+              CONFTEST_VERSION: $(conftestVersion)
+
+          - script: |
+              set -e
+              # Fails the stage on any deny rule (blocks deploy).
+              conftest test k8s/base/*.yaml k8s/network-policies/*.yaml --policy policy
+            displayName: 'conftest test k8s manifests'
+
+
+  - stage: DastScan
+    displayName: 'DAST - OWASP ZAP Baseline (Juice Shop)'
+    dependsOn: Validation
+    condition: succeeded()
+    jobs:
+      - job: ZapBaseline
+        displayName: 'ZAP baseline scan (report-only)'
+        steps:
+          - checkout: none
+
+          - script: |
+              set -euxo pipefail
+              # Spin up the target app in the agent - no cluster needed.
+              docker run -d --name juiceshop -p 3000:3000 bkimminich/juice-shop
+              # Wait until it answers before scanning.
+              for i in $(seq 1 40); do
+                if curl -fsS http://localhost:3000 >/dev/null 2>&1; then
+                  echo "Juice Shop is up"; break
+                fi
+                echo "waiting for Juice Shop ($i/40)"; sleep 5
+              done
+            displayName: 'Start Juice Shop target'
+
+          - script: |
+              set -x
+              REPORT_DIR="$(Build.ArtifactStagingDirectory)/zap"
+              mkdir -p "$REPORT_DIR"
+              chmod 777 "$REPORT_DIR"   # ZAP container writes as uid 1000
+              # Juice Shop is intentionally vulnerable, so ZAP will always find
+              # issues. Run report-only (-I ignores warnings) and never fail the
+              # build; the value is the published report, not a pass/fail gate.
+              docker run --rm --network host \
+                -v "$REPORT_DIR:/zap/wrk:rw" \
+                ghcr.io/zaproxy/zaproxy:stable \
+                zap-baseline.py -t http://localhost:3000 \
+                  -r zap-report.html -J zap-report.json -I || true
+            displayName: 'Run ZAP baseline'
+
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish ZAP report'
+            condition: succeededOrFailed()
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)/zap'
+              ArtifactName: 'zap-dast-report'
+
+          - script: docker rm -f juiceshop || true
+            displayName: 'Tear down Juice Shop'
+            condition: always()
+
+
+  - stage: TerraformApply
+    displayName: 'Provision Infrastructure'
+    dependsOn: IacSecurity
+    condition: >-
+      and(succeeded(),
+          eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
+    jobs:
+      - deployment: ApplyInfra
+        displayName: 'Terraform Apply'
+        environment: 'threatshield-prod'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - script: |
+                    set -euxo pipefail
+                    retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+                    retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo terraform.zip \
+                      "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+                    unzip -o terraform.zip
+                    sudo mv terraform /usr/local/bin/terraform
+                    terraform version
+                  displayName: 'Install Terraform'
+                  retryCountOnTaskFailure: 3
+                  env:
+                    TERRAFORM_VERSION: $(terraformVersion)
+
+                - task: AzureCLI@2
+                  displayName: 'Bootstrap state, then terraform init/plan/apply'
+                  retryCountOnTaskFailure: 2
+                  inputs:
+                    azureSubscription: 'threatshield-azure'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    workingDirectory: $(terraformWorkingDirectory)
+                    inlineScript: |
+                      set -euo pipefail
+                      export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+                      export TF_VAR_subscription_id="$ARM_SUBSCRIPTION_ID"
+
+                      az group create \
+                        --name "$(tfstateResourceGroup)" \
+                        --location "$(stateLocation)" \
+                        --output none
+
+                      if ! az storage account show \
+                            --name "$(tfstateStorageAccount)" \
+                            --resource-group "$(tfstateResourceGroup)" \
+                            --output none 2>/dev/null; then
+                        echo "Creating state storage account..."
+                        az storage account create \
+                          --name "$(tfstateStorageAccount)" \
+                          --resource-group "$(tfstateResourceGroup)" \
+                          --location "$(stateLocation)" \
+                          --sku Standard_LRS \
+                          --encryption-services blob \
+                          --output none
+                      fi
+
+                      export ARM_ACCESS_KEY=$(az storage account keys list \
+                        --resource-group "$(tfstateResourceGroup)" \
+                        --account-name "$(tfstateStorageAccount)" \
+                        --query '[0].value' -o tsv)
+
+                      az storage container create \
+                        --name "$(tfstateContainer)" \
+                        --account-name "$(tfstateStorageAccount)" \
+                        --account-key "$ARM_ACCESS_KEY" \
+                        --output none
+
+                      terraform init -input=false \
+                        -backend-config="resource_group_name=$(tfstateResourceGroup)" \
+                        -backend-config="storage_account_name=$(tfstateStorageAccount)" \
+                        -backend-config="container_name=$(tfstateContainer)" \
+                        -backend-config="key=$(tfstateKey)"
+
+                      terraform plan  -input=false -out=tfplan
+                      terraform apply -input=false -auto-approve tfplan
+
+
+  - stage: DockerBuild
+    displayName: 'Docker Build, SBOM and Container Scan'
+    dependsOn: TerraformApply
+    condition: succeeded()
+    jobs:
+      - job: BuildImage
+        displayName: 'Build and Scan FastAPI Container'
+        steps:
+          - checkout: self
+
+          - task: Docker@2
+            displayName: 'Build Azure ThreatShield Image'
+            retryCountOnTaskFailure: 3
+            inputs:
+              command: 'build'
+              repository: '$(imageName)'
+              Dockerfile: '$(Build.SourcesDirectory)/Dockerfile'
+              buildContext: '$(Build.SourcesDirectory)'
+              tags: |
+                $(imageTag)
+
+          - script: |
+              set -e
+              docker images $(imageName)
+              docker image inspect $(imageName):$(imageTag) > /dev/null
+            displayName: 'Verify Docker Image'
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
+                "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+              tar -xzf syft.tar.gz syft
+              sudo mv syft /usr/local/bin/
+              syft version
+              syft $(imageName):$(imageTag) \
+                -o cyclonedx-json=$(Build.ArtifactStagingDirectory)/sbom.cdx.json \
+                -o spdx-json=$(Build.ArtifactStagingDirectory)/sbom.spdx.json
+              ls -lh $(Build.ArtifactStagingDirectory)/sbom.*.json
+            displayName: 'Install Syft & Generate SBOM'
+            retryCountOnTaskFailure: 3
+            env:
+              SYFT_VERSION: $(syftVersion)
+
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish SBOM'
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/sbom.cdx.json'
+              artifact: 'threatshield-sbom'
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+              retry sudo apt-get -o Acquire::Retries=5 update -qq
+              retry sudo apt-get install -y -qq wget gnupg
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo trivy-key.gpg \
+                https://aquasecurity.github.io/trivy-repo/deb/public.key
+              gpg --dearmor < trivy-key.gpg | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+              echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
+                | sudo tee /etc/apt/sources.list.d/trivy.list
+              retry sudo apt-get -o Acquire::Retries=5 update -qq
+              retry sudo apt-get install -y -qq trivy
+              trivy --version
+            displayName: 'Install Trivy'
+            retryCountOnTaskFailure: 3
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+              mkdir -p $(Pipeline.Workspace)/trivy-templates
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo \
+                $(Pipeline.Workspace)/trivy-templates/junit.tpl \
+                https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/junit.tpl
+              test -f $(Pipeline.Workspace)/trivy-templates/junit.tpl
+            displayName: 'Download Trivy JUnit Template'
+            retryCountOnTaskFailure: 3
+
+          - script: |
+              set -e
+              for i in 1 2 3; do
+                trivy image \
+                  --scanners vuln \
+                  --exit-code 0 \
+                  --format template \
+                  --template "@$(Pipeline.Workspace)/trivy-templates/junit.tpl" \
+                  --output $(Common.TestResultsDirectory)/trivy-results.xml \
+                  $(imageName):$(imageTag) && break
+                echo "trivy attempt $i failed; sleeping 15s"; sleep 15
+              done
+            displayName: 'Trivy Scan - Generate Report'
+            retryCountOnTaskFailure: 2
+
+          - script: |
+              set -e
+              trivy image \
+                --scanners vuln \
+                --severity CRITICAL \
+                --ignore-unfixed \
+                --exit-code 1 \
+                --skip-db-update \
+                $(imageName):$(imageTag)
+            displayName: 'Trivy Scan - Gate on CRITICAL'
+
+          - task: PublishTestResults@2
+            displayName: 'Publish Trivy Results'
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: 'JUnit'
+              testResultsFiles: '$(Common.TestResultsDirectory)/trivy-results.xml'
+              testRunTitle: 'Trivy Container Scan'
+              failTaskOnFailedTests: false
+
+          - script: |
+              set -e
+              docker save $(imageName):$(imageTag) -o $(Build.ArtifactStagingDirectory)/image.tar
+              ls -lh $(Build.ArtifactStagingDirectory)/image.tar
+            displayName: 'Save Image to Tarball'
+
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish Image Artifact'
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/image.tar'
+              artifact: 'threatshield-image'
+
+
+  - stage: AcrPush
+    displayName: 'Push ThreatShield Image to ACR'
+    dependsOn: DockerBuild
+    condition: succeeded()
+    jobs:
+      - job: PushToAcr
+        displayName: 'Push ThreatShield Image to ACR'
+        steps:
+          - checkout: none
+
+          - download: current
+            artifact: 'threatshield-image'
+            displayName: 'Download Image Artifact'
+
+          - script: |
+              set -e
+              docker load -i $(Pipeline.Workspace)/threatshield-image/image.tar
+              docker images $(imageName)
+            displayName: 'Load Image'
+
+          - task: AzureCLI@2
+            displayName: 'Push ThreatShield Image to ACR'
+            retryCountOnTaskFailure: 2
+            inputs:
+              azureSubscription: 'threatshield-azure'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -euo pipefail
+                ACR_NAME="acrthreatshieldprasad26"
+                IMAGE="$(imageName)"
+                TAG="$(imageTag)"
+                az acr login --name "$ACR_NAME"
+                ACR_LOGIN_SERVER=$(az acr show --name "$ACR_NAME" --query loginServer -o tsv)
+                docker tag "$IMAGE:$TAG" "$ACR_LOGIN_SERVER/$IMAGE:$TAG"
+                docker push "$ACR_LOGIN_SERVER/$IMAGE:$TAG"
+                echo "Image pushed to ACR successfully"
+
+
+  - stage: SignImage
+    displayName: 'Sign ThreatShield Image (cosign)'
+    dependsOn: AcrPush
+    condition: succeeded()
+    jobs:
+      - job: Sign
+        displayName: 'cosign sign by digest'
+        steps:
+          - checkout: none
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo cosign \
+                "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+              sudo install -m 0755 cosign /usr/local/bin/cosign
+              cosign version
+            displayName: 'Install cosign'
+            retryCountOnTaskFailure: 3
+            env:
+              COSIGN_VERSION: $(cosignVersion)
+
+          - task: AzureCLI@2
+            displayName: 'Resolve digest and sign'
+            inputs:
+              azureSubscription: 'threatshield-azure'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -euo pipefail
+                ACR_NAME="acrthreatshieldprasad26"
+                az acr login --name "$ACR_NAME"
+                ACR_LOGIN_SERVER=$(az acr show --name "$ACR_NAME" --query loginServer -o tsv)
+
+                # Sign by digest, never by tag (tags are mutable).
+                DIGEST=$(az acr repository show \
+                  --name "$ACR_NAME" \
+                  --image "$(imageName):$(imageTag)" \
+                  --query digest -o tsv)
+                IMAGE_REF="$ACR_LOGIN_SERVER/$(imageName)@$DIGEST"
+                echo "Signing $IMAGE_REF"
+
+                # COSIGN_PRIVATE_KEY holds the base64 of cosign.key (avoids PEM
+                # newline mangling in CI variables). Strip any stray whitespace
+                # (e.g. CR from a Windows copy) before decoding back to a PEM.
+                printf '%s' "$COSIGN_PRIVATE_KEY" | tr -d '[:space:]' | base64 -d > cosign.key
+                if ! head -1 cosign.key | grep -q "BEGIN"; then
+                  echo "COSIGN_PRIVATE_KEY did not decode to a PEM. Store it as the base64 of cosign.key, not the raw PEM." >&2
+                  rm -f cosign.key
+                  exit 1
+                fi
+                cosign sign --key cosign.key --tlog-upload=false --yes "$IMAGE_REF"
+                rm -f cosign.key
+            env:
+              COSIGN_PRIVATE_KEY: $(COSIGN_PRIVATE_KEY)
+              COSIGN_PASSWORD: $(COSIGN_PASSWORD)
+
+
+  - stage: VerifyImage
+    displayName: 'Verify Image Signature (cosign)'
+    dependsOn: SignImage
+    condition: succeeded()
+    jobs:
+      - job: Verify
+        displayName: 'cosign verify by digest'
+        steps:
+          - checkout: self        # needed to read cosign.pub from the repo
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo cosign \
+                "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+              sudo install -m 0755 cosign /usr/local/bin/cosign
+              cosign version
+            displayName: 'Install cosign'
+            retryCountOnTaskFailure: 3
+            env:
+              COSIGN_VERSION: $(cosignVersion)
+
+          - task: AzureCLI@2
+            displayName: 'Resolve digest and verify'
+            inputs:
+              azureSubscription: 'threatshield-azure'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -euo pipefail
+                ACR_NAME="acrthreatshieldprasad26"
+                az acr login --name "$ACR_NAME"
+                ACR_LOGIN_SERVER=$(az acr show --name "$ACR_NAME" --query loginServer -o tsv)
+
+                DIGEST=$(az acr repository show \
+                  --name "$ACR_NAME" \
+                  --image "$(imageName):$(imageTag)" \
+                  --query digest -o tsv)
+                IMAGE_REF="$ACR_LOGIN_SERVER/$(imageName)@$DIGEST"
+                echo "Verifying $IMAGE_REF"
+
+                # Fails the stage (and blocks deploy) if the signature doesn't match.
+                cosign verify --key cosign.pub --insecure-ignore-tlog=true "$IMAGE_REF"
+
+
+  - stage: JuiceShopHoneypot
+    displayName: 'Juice Shop Honeypot - Scan & Push'
+    dependsOn: TerraformApply
+    condition: >-
+      and(succeeded(),
+          eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
+    jobs:
+      - job: ScanAndPush
+        displayName: 'Trivy + SBOM + Push Juice Shop'
+        steps:
+          - checkout: none
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+              retry docker pull $(juiceShopUpstream)
+              docker tag $(juiceShopUpstream) $(juiceShopImage):$(imageTag)
+            displayName: 'Pull Juice Shop image'
+            retryCountOnTaskFailure: 3
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+              retry sudo apt-get -o Acquire::Retries=5 update -qq
+              retry sudo apt-get install -y -qq wget gnupg
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo trivy-key.gpg \
+                https://aquasecurity.github.io/trivy-repo/deb/public.key
+              gpg --dearmor < trivy-key.gpg | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+              echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
+                | sudo tee /etc/apt/sources.list.d/trivy.list
+              retry sudo apt-get -o Acquire::Retries=5 update -qq
+              retry sudo apt-get install -y -qq trivy
+              trivy --version
+            displayName: 'Install Trivy'
+            retryCountOnTaskFailure: 3
+
+          - script: |
+              set -e
+              mkdir -p $(Common.TestResultsDirectory)
+              # REPORT ONLY — a honeypot is meant to be vulnerable; never gate it.
+              for i in 1 2 3; do
+                trivy image --scanners vuln --exit-code 0 --format table \
+                  $(juiceShopImage):$(imageTag) \
+                  | tee $(Common.TestResultsDirectory)/juiceshop-trivy.txt && break
+                echo "trivy attempt $i failed; sleeping 15s"; sleep 15
+              done
+            displayName: 'Trivy Scan Juice Shop (report only)'
+            retryCountOnTaskFailure: 2
+
+          - script: |
+              set -euxo pipefail
+              retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "attempt $i failed; sleeping 15s"; sleep 15; done; return 1; }
+
+              retry curl -4 --retry 5 --retry-all-errors --retry-delay 5 -fsSLo syft.tar.gz \
+                "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+              tar -xzf syft.tar.gz syft
+              sudo mv syft /usr/local/bin/
+              syft $(juiceShopImage):$(imageTag) \
+                -o cyclonedx-json=$(Build.ArtifactStagingDirectory)/juiceshop-sbom.cdx.json
+            displayName: 'Install Syft & Generate Juice Shop SBOM'
+            retryCountOnTaskFailure: 3
+            env:
+              SYFT_VERSION: $(syftVersion)
+
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish Juice Shop SBOM'
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/juiceshop-sbom.cdx.json'
+              artifact: 'juiceshop-sbom'
+
+          - task: AzureCLI@2
+            displayName: 'Push Juice Shop to ACR'
+            retryCountOnTaskFailure: 2
+            inputs:
+              azureSubscription: 'threatshield-azure'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                set -euo pipefail
+                ACR_NAME="acrthreatshieldprasad26"
+                az acr login --name "$ACR_NAME"
+                ACR_LOGIN_SERVER=$(az acr show --name "$ACR_NAME" --query loginServer -o tsv)
+                docker tag $(juiceShopImage):$(imageTag) "$ACR_LOGIN_SERVER/$(juiceShopImage):$(imageTag)"
+                docker push "$ACR_LOGIN_SERVER/$(juiceShopImage):$(imageTag)"
+                echo "Juice Shop pushed to ACR"
+
+
+  - stage: DeployAks
+    displayName: 'Deploy to AKS'
+    dependsOn:
+      - VerifyImage
+      - JuiceShopHoneypot
+      - K8sPolicy
+    condition: >-
+      and(succeeded(),
+          eq(variables['Build.SourceBranch'], 'refs/heads/feature/integrate-threatshield'))
+    jobs:
+      - deployment: DeployWorkloads
+        displayName: 'kubectl apply (ThreatShield + Juice Shop)'
+        environment: 'threatshield-prod'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - task: AzureCLI@2
+                  displayName: 'Render manifests and apply'
+                  retryCountOnTaskFailure: 2
+                  inputs:
+                    azureSubscription: 'threatshield-azure'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      set -euo pipefail
+                      az aks get-credentials \
+                        --resource-group "$(aksResourceGroup)" \
+                        --name "$(aksClusterName)" \
+                        --overwrite-existing
+
+                      command -v kubectl >/dev/null || az aks install-cli
+                      command -v envsubst >/dev/null || sudo apt-get install -y -qq gettext-base
+
+                      ACR_LOGIN_SERVER=$(az acr show --name "acrthreatshieldprasad26" --query loginServer -o tsv)
+                      export ACR_LOGIN_SERVER
+                      export IMAGE_TAG="$(imageTag)"
+
+                      applied=0
+                      for dir in "$(k8sManifestDir)/base" "$(k8sManifestDir)/network-policies"; do
+                        [ -d "$dir" ] || continue
+                        for f in "$dir"/*.yaml "$dir"/*.yml; do
+                          [ -e "$f" ] || continue
+                          echo "Applying $f"
+                          envsubst '${ACR_LOGIN_SERVER} ${IMAGE_TAG}' < "$f" | kubectl apply -f -
+                          applied=1
+                        done
+                      done
+
+                      if [ "$applied" = "1" ]; then
+                        kubectl rollout status deployment/juice-shop   -n honeypot     --timeout=180s || true
+                        kubectl rollout status deployment/threatshield -n threatshield --timeout=180s || true
+                        kubectl get svc -A
+                      else
+                        echo "No manifests found under $(k8sManifestDir) yet - skipping apply."
+                      fi
