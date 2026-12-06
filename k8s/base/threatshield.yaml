@@ -26,6 +26,12 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000   # matches EXPOSE 8000 / uvicorn --port 8000
+          env:
+            - name: THREATFOX_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: threatfox
+                  key: THREATFOX_API_KEY
           resources:
             requests:
               cpu: 100m
