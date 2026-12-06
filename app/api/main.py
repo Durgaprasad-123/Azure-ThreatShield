@@ -99,8 +99,12 @@ def correlated_indicators():
         raise HTTPException(
             status_code=503, detail="ThreatFox indicators could not be correlated"
         ) from exc
+
+
 from pathlib import Path
+
 from fastapi.responses import FileResponse
+
 
 @app.get("/", include_in_schema=False)
 def dashboard():

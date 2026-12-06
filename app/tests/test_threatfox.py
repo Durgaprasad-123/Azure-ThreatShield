@@ -2,6 +2,7 @@
 
 Network calls are mocked, so these run offline and deterministically.
 """
+
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -86,12 +87,19 @@ def test_valid_and_filtered_indicators(monkeypatch):
         "query_status": "ok",
         "data": [
             # valid IPv4
-            {"ioc_type": "ip:port", "ioc": "1.2.3.4:443",
-             "confidence_level": 90, "threat_type": "botnet_cc",
-             "first_seen": "2026-01-01 00:00:00 UTC"},
+            {
+                "ioc_type": "ip:port",
+                "ioc": "1.2.3.4:443",
+                "confidence_level": 90,
+                "threat_type": "botnet_cc",
+                "first_seen": "2026-01-01 00:00:00 UTC",
+            },
             # valid bracketed IPv6
-            {"ioc_type": "ip:port", "ioc": "[2001:db8::1]:8080",
-             "confidence_level": 50},
+            {
+                "ioc_type": "ip:port",
+                "ioc": "[2001:db8::1]:8080",
+                "confidence_level": 50,
+            },
             # not a dict
             "junk",
             # wrong ioc_type
@@ -99,17 +107,13 @@ def test_valid_and_filtered_indicators(monkeypatch):
             # ioc not a string
             {"ioc_type": "ip:port", "ioc": 12345, "confidence_level": 90},
             # invalid port (> 65535)
-            {"ioc_type": "ip:port", "ioc": "5.6.7.8:70000",
-             "confidence_level": 80},
+            {"ioc_type": "ip:port", "ioc": "5.6.7.8:70000", "confidence_level": 80},
             # confidence is a bool -> rejected
-            {"ioc_type": "ip:port", "ioc": "9.9.9.9:53",
-             "confidence_level": True},
+            {"ioc_type": "ip:port", "ioc": "9.9.9.9:53", "confidence_level": True},
             # confidence out of range -> rejected
-            {"ioc_type": "ip:port", "ioc": "8.8.8.8:53",
-             "confidence_level": 200},
+            {"ioc_type": "ip:port", "ioc": "8.8.8.8:53", "confidence_level": 200},
             # malformed ioc (no colon) -> unpack ValueError -> skipped
-            {"ioc_type": "ip:port", "ioc": "nocolon",
-             "confidence_level": 60},
+            {"ioc_type": "ip:port", "ioc": "nocolon", "confidence_level": 60},
         ],
     }
     resp = _response(json_data=data)
