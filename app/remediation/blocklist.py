@@ -48,6 +48,12 @@ def build_blocklist_policy(cidrs, name=BLOCKLIST_NAME):
             "labels": {"app.kubernetes.io/managed-by": "threatshield-auto-remediation"},
         },
         "spec": {
+            # Pure deny-list: do NOT switch endpoints into default-deny egress.
+            # A clusterwide deny-only policy with endpointSelector {} otherwise
+            # flips EVERY pod to default-deny egress, which blocks all traffic
+            # (including DNS) except explicit allows — breaking the whole cluster.
+            # enableDefaultDeny=false keeps default-allow and only adds the denies.
+            "enableDefaultDeny": {"egress": False, "ingress": False},
             "endpointSelector": {},
             "egressDeny": [{"toCIDR": sorted(set(cidrs))}],
         },
