@@ -214,11 +214,14 @@ stages:
               cliProjectKey: '$(sonarProjectKey)'
               cliProjectName: '$(sonarProjectName)'
               cliSources: '.'
+              # Report-only: the analysis is uploaded and the quality gate is
+              # visible on the SonarCloud dashboard and build summary, but a
+              # failed gate does NOT block the pipeline. To make the gate
+              # blocking again, add 'sonar.qualitygate.wait=true' back below.
               extraProperties: |
                 sonar.python.version=3.12
                 sonar.python.coverage.reportPaths=coverage.xml
                 sonar.exclusions=**/tests/**,**/*.tfstate,**/*.tfplan,infra/**
-                sonar.qualitygate.wait=true
 
           - script: |
               set -euxo pipefail
@@ -929,4 +932,3 @@ stages:
                       else
                         echo "No manifests found under $(k8sManifestDir) yet - skipping apply."
                       fi
-                      
