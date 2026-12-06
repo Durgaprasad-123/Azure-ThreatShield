@@ -1,24 +1,3 @@
-"""Synthetic Kubernetes network flows for developing and testing correlation.
-
-This stands in for Cilium Hubble flow logs until live collection exists. A
-flow records one observed connection between a workload (pod) and a peer IP,
-and whether the connection was allowed (FORWARDED) or blocked by policy
-(DROPPED).
-
-Shape of a flow (a subset of Hubble's fields, enough to correlate on):
-
-    {
-        "src_ip":        "10.244.1.5",       # internal pod IP
-        "src_workload":  "threatshield",
-        "src_namespace": "threatshield",
-        "dst_ip":        "203.0.113.10",      # external peer (maybe malicious)
-        "dst_port":      443,
-        "verdict":       "FORWARDED",          # or "DROPPED"
-        "direction":     "egress",
-    }
-"""
-
-
 def get_synthetic_flows() -> list:
     """A mix of flows: some touching known-bad IPs, some benign."""
     return [
