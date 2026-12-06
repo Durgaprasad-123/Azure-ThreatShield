@@ -1,15 +1,3 @@
-"""Turn correlation findings into a Cilium egress blocklist policy.
-
-When correlation flags suspicious IPs (e.g. anything that hit the honeypot),
-the remediation is to stop every workload in the cluster from egressing to
-those IPs. Cilium's `egressDeny` is a deny-list that overrides allow rules, so
-a single CiliumClusterwideNetworkPolicy acts as a surgical blocklist without
-changing any existing allow policy.
-
-The output is a plain dict (and its YAML) so it is easy to unit-test and to
-write into the repo for a GitHub PR.
-"""
-
 import ipaddress
 
 BLOCKLIST_NAME = "threat-egress-blocklist"
