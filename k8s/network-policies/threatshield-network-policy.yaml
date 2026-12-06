@@ -10,6 +10,9 @@ spec:
     - Egress
 ---
 # 2) Allow DNS egress for all pods in the namespace.
+#    Allow port 53 to the whole kube-system namespace (where CoreDNS runs),
+#    which is more reliable under Cilium than matching the kube-dns pod label
+#    (service-IP resolution + node-local DNS both break the label-only rule).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -21,10 +24,9 @@ spec:
     - Egress
   egress:
     - to:
-        - namespaceSelector: {}
-          podSelector:
+        - namespaceSelector:
             matchLabels:
-              k8s-app: kube-dns
+              kubernetes.io/metadata.name: kube-system
       ports:
         - protocol: UDP
           port: 53
@@ -62,4 +64,4 @@ spec:
   ingress:
     - ports:
         - protocol: TCP
-          port: 8000 
+          port: 8000
